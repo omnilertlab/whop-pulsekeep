@@ -20,6 +20,17 @@
 // path (below) lists the app's installations and then the account-scoped
 // experiences list, which resolves private hubs without depending on
 // the legacy single-get.
+//
+// LIVE-PROVEN 6 Dec 2026 (second failure): GET /app_installations with
+// the App key returns 403 — the endpoint requires one of
+// developer:app_installation:read, company:basic:read or
+// developer:basic:read (live OpenAPI spec), none of which is among the
+// app's 7 granted permissions. So the installations fallback can only
+// work with a Company key; with the App key it fails closed and the
+// resolver falls back to the D1 row, which webhooks populate (any event
+// carrying experience_id + account_id upserts it). The D1/webhook path
+// is therefore the real resolver for product-gated hubs — webhook
+// ingestion must work for the Experience view to render.
 
 import { WHOP_API_VERSION_DATE, type Env } from "./env";
 import type { FetchFn } from "./whop";

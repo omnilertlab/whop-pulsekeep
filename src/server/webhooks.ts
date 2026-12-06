@@ -168,7 +168,13 @@ export async function handleWebhook(
   headers: { get(name: string): string | null },
   opts: HandleWebhookOptions = {},
 ): Promise<WebhookHandleResult> {
-  const secret = env.WHOP_WEBHOOK_SECRET;
+  // Trim the stored secret: a pasted value can carry a trailing newline
+  // (clipboard artifact) that silently breaks every HMAC. The correct
+  // secret has no surrounding whitespace, so trimming a clean value is a
+  // no-op. Added 6 Dec 2026 after live test deliveries failed with
+  // bad_signature although the verifier matched the official
+  // standardwebhooks implementation byte-for-byte.
+  const secret = env.WHOP_WEBHOOK_SECRET?.trim();
   if (!secret) {
     console.error("[pulsekeep] webhook secret not configured");
     return { status: 503, body: { error: "webhook_not_configured" } };

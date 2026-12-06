@@ -77,6 +77,23 @@ describe("webhook signature + replay", () => {
     expect(risks[0]?.company_id).toBe("biz_A");
   });
 
+  it("accepts a valid signature when the stored secret has trailing whitespace (paste artifact)", async () => {
+    const db = new FakeD1();
+    await seedCompany(db, { id: "biz_A" });
+    // Env secret carries a trailing newline, as a Ctrl+V paste can leave;
+    // the delivery itself is signed with the clean secret.
+    const env = makeEnv(db, { WHOP_WEBHOOK_SECRET: SECRET + "\n" });
+    const { result } = await signedCall(env, {
+      id: "msg_ws",
+      type: "payment.failed",
+      api_version: "v1",
+      account_id: "biz_A",
+      data: { user_id: "user_1", amount_cents: 100 },
+    });
+    expect(result.status).toBe(200);
+    expect(db.rows("webhook_receipts")).toHaveLength(1);
+  });
+
   it("rejects a bad signature with 401 and creates no risk row", async () => {
     const db = new FakeD1();
     await seedCompany(db, { id: "biz_A" });
