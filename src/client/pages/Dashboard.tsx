@@ -180,6 +180,15 @@ export default function Dashboard({ companyId }: { companyId: string }) {
                 Activation first, proof second, radar underneath. Recovered revenue below is counted only
                 when a member acts after a PulseKeep touch — never estimated.
               </p>
+              {data.activation ? (
+                <p className="mt-2 text-sm text-muted">
+                  {data.activation.list_ok
+                    ? data.activation.synced > 0
+                      ? `Hubs linked: ${data.activation.synced}`
+                      : "No hubs linked yet — Whop returned no experiences for this company."
+                    : `Hub linking failed: ${data.activation.reason ?? "Whop could not be reached."}`}
+                </p>
+              ) : null}
               {notice ? (
                 <p className="mt-3 rounded-md border border-hairline bg-surface p-3 text-sm text-muted">{notice}</p>
               ) : null}

@@ -428,7 +428,9 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     // dashboard knows its companyId from the URL, so loading it lists the
     // company's experiences (GET /experiences, no scope required) and caches
     // every mapping in D1. Best-effort: a failed list never blocks the load.
-    await syncAccountExperiences(c.env, companyId, deps.fetchFn);
+    // The activation outcome rides in the response so the seller sees
+    // whether their hubs linked (and why not, if the list failed).
+    const activation = await syncAccountExperiences(c.env, companyId, deps.fetchFn);
 
     const [{ results: members }, { results: risks }, { results: wins }] = await Promise.all([
       c.env.DB.prepare("SELECT * FROM member_progress WHERE company_id = ?").bind(companyId).all(),
@@ -460,6 +462,12 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
       risk: openRisk,
       wins_pending: await listPendingWins(c.env.DB, companyId),
       tracks,
+      activation: {
+        synced: activation.synced,
+        list_ok: activation.listOk,
+        reason: activation.reason,
+        listed_ids: activation.listedIds,
+      },
     });
   });
 

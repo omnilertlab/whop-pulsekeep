@@ -253,21 +253,34 @@ export async function listAccountExperiences(
   return { ok: true, experiences };
 }
 
+export interface SyncExperiencesResult {
+  /** Rows written to D1. */
+  synced: number;
+  /** Whether the Whop list call itself succeeded. */
+  listOk: boolean;
+  /** Safe failure reason (HTTP status only, never key material), else null. */
+  reason: string | null;
+  /** Experience ids the list returned (for the dashboard activation line). */
+  listedIds: string[];
+}
+
 /**
  * Cache every experience → company mapping for one account in D1.
  * The Seller Dashboard calls this on load (it knows its companyId from the
  * URL) — the "1-click activation" that heals a fresh install, where no
  * webhook has written the row yet. Best-effort by design: any failure
- * returns 0 and never throws, so a failed list never blocks the dashboard.
+ * returns listOk:false / synced:0 and never throws, so a failed list never
+ * blocks the dashboard. The result is returned to the dashboard so the
+ * seller (and the activation line) can see whether the list worked.
  */
 export async function syncAccountExperiences(
   env: Env,
   accountId: string,
   fetcher: FetchFn = fetch,
-): Promise<number> {
+): Promise<SyncExperiencesResult> {
   try {
     const listed = await listAccountExperiences(env, accountId, fetcher);
-    if (!listed.ok) return 0;
+    if (!listed.ok) return { synced: 0, listOk: false, reason: listed.reason, listedIds: [] };
     let synced = 0;
     for (const exp of listed.experiences) {
       await upsertExperience(env.DB, {
@@ -277,9 +290,14 @@ export async function syncAccountExperiences(
       });
       synced += 1;
     }
-    return synced;
+    return {
+      synced,
+      listOk: true,
+      reason: null,
+      listedIds: listed.experiences.map((e) => e.id),
+    };
   } catch {
-    return 0;
+    return { synced: 0, listOk: false, reason: "Whop experiences lookup failed (network error).", listedIds: [] };
   }
 }
 

@@ -136,6 +136,14 @@ export interface DashboardResponse {
   risk: RiskEvent[];
   wins_pending: Win[];
   tracks: Track[];
+  /**
+   * Fresh-install activation outcome (6 Dec 2026): the dashboard lists the
+   * company's experiences on load and caches the mappings in D1. `synced`
+   * is how many rows were written; `list_ok` false means the Whop list
+   * call itself failed and `reason` carries the safe failure (HTTP status
+   * only); `listed_ids` are the experience ids the list returned.
+   */
+  activation?: { synced: number; list_ok: boolean; reason: string | null; listed_ids: string[] };
 }
 
 export interface PublicWinsResponse {

@@ -110,12 +110,13 @@ describe("fresh-install experience resolution", () => {
     expect(res).toMatchObject({ ok: false });
   });
 
-  it("syncAccountExperiences caches the rows and returns the count", async () => {
+  it("syncAccountExperiences caches the rows and returns the outcome", async () => {
     const db = new FakeD1();
     await seedCompany(db, { id: "biz_A", slug: "company-a", title: "Company A" });
     const env = makeEnv(db);
-    const n = await syncAccountExperiences(env, "biz_A", makeFreshInstallFetch());
-    expect(n).toBe(2);
+    const res = await syncAccountExperiences(env, "biz_A", makeFreshInstallFetch());
+    expect(res).toMatchObject({ synced: 2, listOk: true, reason: null });
+    expect(res.listedIds).toEqual(["exp_new", "exp_other"]);
     expect(db.rows("experiences")).toHaveLength(2);
     expect(db.rows("experiences")).toContainEqual(
       expect.objectContaining({ id: "exp_new", company_id: "biz_A", title: "New Hub" }),
@@ -128,7 +129,10 @@ describe("fresh-install experience resolution", () => {
     const throwing = (async () => {
       throw new Error("boom");
     }) as typeof fetch;
-    await expect(syncAccountExperiences(env, "biz_A", throwing)).resolves.toBe(0);
+    await expect(syncAccountExperiences(env, "biz_A", throwing)).resolves.toMatchObject({
+      synced: 0,
+      listOk: false,
+    });
     expect(db.rows("experiences")).toHaveLength(0);
   });
 
@@ -151,10 +155,16 @@ describe("fresh-install experience resolution", () => {
 
     // 2. The seller opens the Dashboard tab — 1-click activation: the
     // dashboard lists the company's experiences and caches the mapping.
+    // The response carries the activation outcome for the seller.
     const dash = await app.request("http://localhost/api/dashboard/biz_A", {
       headers: { "x-whop-user-token": "token-admin-a" },
     }, env);
     expect(dash.status).toBe(200);
+    const dashJson = (await dash.json()) as {
+      activation: { synced: number; list_ok: boolean; reason: string | null; listed_ids: string[] };
+    };
+    expect(dashJson.activation).toMatchObject({ synced: 2, list_ok: true, reason: null });
+    expect(dashJson.activation.listed_ids).toEqual(["exp_new", "exp_other"]);
     expect(db.rows("experiences")).toHaveLength(2);
 
     // 3. The same experience now resolves from D1 — no Whop API call needed.
@@ -175,6 +185,11 @@ describe("fresh-install experience resolution", () => {
       headers: { "x-whop-user-token": "token-admin-a" },
     }, env);
     expect(dash.status).toBe(200);
+    const dashJson = (await dash.json()) as {
+      activation: { synced: number; list_ok: boolean; reason: string | null; listed_ids: string[] };
+    };
+    expect(dashJson.activation).toMatchObject({ synced: 0, list_ok: false });
+    expect(dashJson.activation.reason).toContain("403");
     expect(db.rows("experiences")).toHaveLength(0);
   });
 });
