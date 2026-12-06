@@ -207,6 +207,22 @@ describe("webhook handlers", () => {
     expect(rows[0]?.user_id).toBe("user_9");
   });
 
+  it("any event carrying experience_id caches the experiences row", async () => {
+    const db = new FakeD1();
+    await seedCompany(db, { id: "biz_A" });
+    const env = makeEnv(db);
+    const { result } = await signedCall(env, {
+      id: "msg_membership_exp",
+      type: "membership.updated",
+      api_version: "v1",
+      account_id: "biz_A",
+      data: { user_id: "user_9", experience_id: "exp_hook2" },
+    });
+    expect(result.status).toBe(200);
+    expect(db.rows("experiences")).toHaveLength(1);
+    expect(db.rows("experiences")[0]).toMatchObject({ id: "exp_hook2", company_id: "biz_A" });
+  });
+
   it("membership.updated with cancel_at_period_end creates a cancel risk row", async () => {
     const db = new FakeD1();
     await seedCompany(db, { id: "biz_A" });

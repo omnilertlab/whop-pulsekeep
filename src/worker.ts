@@ -30,7 +30,7 @@ import {
   upsertCompany,
   upsertExperience,
 } from "./server/db";
-import { retrieveExperience } from "./server/experiences";
+import { findExperienceInAccount, listAppInstallations, retrieveExperience } from "./server/experiences";
 import { canPublishWin, canAddTrack, getTierUsage, limitsFor, type Plan } from "./server/tiers";
 import { PRESETS, type PresetKey } from "./shared/presets";
 import { handlePublicWins } from "./server/embed";
@@ -152,26 +152,59 @@ async function resolveExperienceCompany(
     return { companyId, companyTitle: company?.title ?? null };
   }
   const retrieved = await retrieveExperience(c.env, experienceId, deps.fetchFn);
-  if (!retrieved.ok) return { error: `${retrieved.reason} (experience: ${experienceId})` };
-  const { companyId: liveCompanyId, companyTitle: liveTitle, companyRoute, name } = retrieved.experience;
-  // Cache the mapping for repeat loads. The company row normally comes
-  // from the app_installation.created webhook; upsert it here too so the
-  // view works even if that webhook has not landed yet (upsertCompany
-  // preserves the plan on reinstall, so a later webhook merge is clean).
-  await upsertCompany(
-    c.env.DB,
-    {
-      id: liveCompanyId,
-      slug: slugify(companyRoute ?? liveTitle ?? liveCompanyId),
-      title: liveTitle ?? liveCompanyId,
-    },
-  );
-  await upsertExperience(c.env.DB, {
-    id: experienceId,
-    company_id: liveCompanyId,
-    title: name,
-  });
-  return { companyId: liveCompanyId, companyTitle: liveTitle };
+  if (retrieved.ok) {
+    const { companyId: liveCompanyId, companyTitle: liveTitle, companyRoute, name } = retrieved.experience;
+    // Cache the mapping for repeat loads. The company row normally comes
+    // from the app_installation.created webhook; upsert it here too so the
+    // view works even if that webhook has not landed yet (upsertCompany
+    // preserves the plan on reinstall, so a later webhook merge is clean).
+    await upsertCompany(
+      c.env.DB,
+      {
+        id: liveCompanyId,
+        slug: slugify(companyRoute ?? liveTitle ?? liveCompanyId),
+        title: liveTitle ?? liveCompanyId,
+      },
+    );
+    await upsertExperience(c.env.DB, {
+      id: experienceId,
+      company_id: liveCompanyId,
+      title: name,
+    });
+    return { companyId: liveCompanyId, companyTitle: liveTitle };
+  }
+  // Single-get failed. Live-proven (6 Dec 2026): it 404s product-gated
+  // (non-public) experiences and only returns public ones, so it cannot
+  // be the only resolver for private hubs. Fall back to the
+  // installations + account-scoped list path, which resolves private
+  // hubs without depending on the legacy single-get. Bounded: first 100
+  // installations, first 10 accounts, first 100 experiences per account.
+  // The result is cached in D1 above, so this runs at most once per
+  // experience until the cache is cleared.
+  const installed = await listAppInstallations(c.env, deps.fetchFn);
+  if (installed.ok) {
+    for (const account of installed.accounts.slice(0, 10)) {
+      const found = await findExperienceInAccount(c.env, account.id, experienceId, deps.fetchFn);
+      if (found.ok && found.found) {
+        const title = found.found.companyTitle ?? account.title ?? found.found.companyId;
+        await upsertCompany(
+          c.env.DB,
+          { id: found.found.companyId, slug: slugify(title), title },
+        );
+        await upsertExperience(c.env.DB, {
+          id: experienceId,
+          company_id: found.found.companyId,
+          title: found.found.name,
+        });
+        return { companyId: found.found.companyId, companyTitle: found.found.companyTitle };
+      }
+    }
+  }
+  // Same failure on both paths (e.g. no API key) adds nothing new — only
+  // report the fallback's reason when it differs from the single-get's.
+  const fallbackNote =
+    installed.ok || installed.reason === retrieved.reason ? "" : ` ${installed.reason}`;
+  return { error: `${retrieved.reason}${fallbackNote} (experience: ${experienceId})` };
 }
 
 function parseChecklist(json: string): Record<string, string> {

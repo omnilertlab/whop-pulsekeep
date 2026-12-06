@@ -12,6 +12,14 @@
 // Total function: any failure (no API key, non-OK status, network error,
 // malformed payload) returns {ok: false, reason} — the caller keeps its
 // 404 behaviour and never fails open or invents a company.
+//
+// LIVE-PROVEN 6 Dec 2026: GET /experiences/{id} 404s for product-gated
+// (non-public) experiences and returns 200 for the SAME experience once
+// it is Public (flip test + D1 row cached 10:21:50 UTC). The single-get
+// is therefore NOT a reliable resolver for private hubs. The robust
+// path (below) lists the app's installations and then the account-scoped
+// experiences list, which resolves private hubs without depending on
+// the legacy single-get.
 
 import { WHOP_API_VERSION_DATE, type Env } from "./env";
 import type { FetchFn } from "./whop";
@@ -94,4 +102,129 @@ export async function retrieveExperience(
   }
   if (!companyId) return { ok: false, reason: "Whop API returned an unexpected response." };
   return { ok: true, experience: { id, name, companyId, companyTitle, companyRoute } };
+}
+
+export interface InstallationAccount {
+  id: string;
+  title: string | null;
+}
+
+export type InstallationsResult =
+  | { ok: true; accounts: InstallationAccount[] }
+  | { ok: false; reason: string };
+
+/**
+ * List the accounts that installed this app. An App API key lists every
+ * installation by passing app_id (spec: "The developer of an app lists
+ * every installation of it by passing app_id"). First page only
+ * (first=100); installations beyond that are not consulted.
+ */
+export async function listAppInstallations(
+  env: Env,
+  fetcher: FetchFn = fetch,
+): Promise<InstallationsResult> {
+  if (!env.WHOP_API_KEY) return { ok: false, reason: "Whop API key is not configured." };
+  if (!env.WHOP_APP_ID) return { ok: false, reason: "Whop app id is not configured." };
+  const base = (env.WHOP_API_BASE || "https://api.whop.com/api/v1").replace(/\/$/, "");
+  const url = `${base}/app_installations?app_id=${encodeURIComponent(env.WHOP_APP_ID)}&first=100`;
+  let res: Response;
+  try {
+    res = await fetcher(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${env.WHOP_API_KEY}`,
+        "Api-Version-Date": env.WHOP_API_VERSION_DATE || WHOP_API_VERSION_DATE,
+      },
+    });
+  } catch {
+    return { ok: false, reason: "Whop installations lookup failed (network error)." };
+  }
+  if (!res.ok) return { ok: false, reason: `Whop installations lookup failed (HTTP ${res.status}).` };
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    return { ok: false, reason: "Whop API returned an unexpected response." };
+  }
+  if (!isRecord(data) || !Array.isArray(data.data)) {
+    return { ok: false, reason: "Whop API returned an unexpected response." };
+  }
+  const accounts: InstallationAccount[] = [];
+  for (const item of data.data) {
+    if (!isRecord(item) || !isRecord(item.account)) continue;
+    const id = asString(item.account.id);
+    if (!id) continue;
+    accounts.push({ id, title: asString(item.account.title) });
+  }
+  return { ok: true, accounts };
+}
+
+export interface FoundExperience {
+  companyId: string;
+  companyTitle: string | null;
+  name: string | null;
+}
+
+export type FindExperienceResult =
+  | { ok: true; found: FoundExperience | null }
+  | { ok: false; reason: string };
+
+/**
+ * Find one experience inside one account's app-powered list.
+ * GET /experiences?account_id={biz}&app_id={app} — the list is
+ * account-scoped, so a match confirms the owning company even when the
+ * experience is product-gated (non-public) and the legacy single-get
+ * 404s. First page only (first=100). A found item's own company object
+ * is authoritative; the account filter is the search scope.
+ */
+export async function findExperienceInAccount(
+  env: Env,
+  accountId: string,
+  experienceId: string,
+  fetcher: FetchFn = fetch,
+): Promise<FindExperienceResult> {
+  if (!env.WHOP_API_KEY) return { ok: false, reason: "Whop API key is not configured." };
+  if (!env.WHOP_APP_ID) return { ok: false, reason: "Whop app id is not configured." };
+  if (!accountId || !experienceId) return { ok: true, found: null };
+  const base = (env.WHOP_API_BASE || "https://api.whop.com/api/v1").replace(/\/$/, "");
+  const url =
+    `${base}/experiences?account_id=${encodeURIComponent(accountId)}` +
+    `&app_id=${encodeURIComponent(env.WHOP_APP_ID)}&first=100`;
+  let res: Response;
+  try {
+    res = await fetcher(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${env.WHOP_API_KEY}`,
+        "Api-Version-Date": env.WHOP_API_VERSION_DATE || WHOP_API_VERSION_DATE,
+      },
+    });
+  } catch {
+    return { ok: false, reason: "Whop experiences lookup failed (network error)." };
+  }
+  if (!res.ok) return { ok: false, reason: `Whop experiences lookup failed (HTTP ${res.status}).` };
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    return { ok: false, reason: "Whop API returned an unexpected response." };
+  }
+  if (!isRecord(data) || !Array.isArray(data.data)) {
+    return { ok: false, reason: "Whop API returned an unexpected response." };
+  }
+  for (const item of data.data) {
+    if (!isRecord(item) || asString(item.id) !== experienceId) continue;
+    const company = isRecord(item.company) ? item.company : null;
+    const companyId = company ? asString(company.id) : null;
+    if (!companyId) continue;
+    return {
+      ok: true,
+      found: {
+        companyId,
+        companyTitle: company ? asString(company.title) : null,
+        name: asString(item.name),
+      },
+    };
+  }
+  return { ok: true, found: null };
 }

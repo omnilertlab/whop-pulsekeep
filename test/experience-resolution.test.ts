@@ -43,11 +43,31 @@ interface FetchCall {
   init: RequestInit | undefined;
 }
 
-/** Stub Whop API: exp_live resolves, exp_unknown 404s, exp_boom throws, exp_malformed has no company. */
+/** Stub Whop API: exp_live resolves, exp_gated 404s on single-get but is
+ * found via the installations + account-scoped list fallback, exp_unknown
+ * 404s everywhere, exp_boom throws, exp_malformed has no company. */
 function makeWhopFetch(calls: FetchCall[]): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, init });
+    const u = new URL(url);
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    if (u.pathname === "/api/v1/app_installations") {
+      return json({ data: [{ id: "aag_1", account: { id: "biz_GATED", title: "Gated Co" } }] });
+    }
+    if (u.pathname === "/api/v1/experiences" && u.searchParams.get("account_id") === "biz_GATED") {
+      return json({
+        data: [
+          {
+            id: "exp_gated",
+            name: "Gated Hub",
+            company: { id: "biz_GATED", title: "Gated Co" },
+            is_public: false,
+          },
+        ],
+      });
+    }
     const id = url.split("/").pop() ?? "";
     if (id === "exp_live") {
       return new Response(
@@ -150,6 +170,66 @@ describe("experience → company resolution", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("product-gated experience resolves via installations + list when single-get 404s", async () => {
+    const db = new FakeD1();
+    const calls: FetchCall[] = [];
+    const app = createApp(makeDeps(makeWhopFetch(calls)));
+    const env = makeEnv(db);
+    const res = await app.request("http://localhost/api/experience/exp_gated", {
+      headers: { "x-whop-user-token": "token-member" },
+    }, env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { company_id: string; company_title: string | null };
+    expect(body.company_id).toBe("biz_GATED");
+    expect(body.company_title).toBe("Gated Co");
+    // single-get 404 + installations + account-scoped list
+    expect(calls).toHaveLength(3);
+    expect(calls[1]?.url).toContain("/app_installations?app_id=app_test123");
+    expect(calls[2]?.url).toContain("/experiences?account_id=biz_GATED&app_id=app_test123");
+    // Cached: experiences row + company row from the list item.
+    expect(db.rows("experiences")).toHaveLength(1);
+    expect(db.rows("experiences")[0]).toMatchObject({ id: "exp_gated", company_id: "biz_GATED", title: "Gated Hub" });
+    expect(db.rows("companies")).toHaveLength(1);
+    expect(db.rows("companies")[0]).toMatchObject({ id: "biz_GATED", slug: "gated-co", title: "Gated Co" });
+
+    // Repeat load hits the D1 cache — no further API calls.
+    const again = await app.request("http://localhost/api/experience/exp_gated", {
+      headers: { "x-whop-user-token": "token-member" },
+    }, env);
+    expect(again.status).toBe(200);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("installations lookup failure is reported in the 404 message", async () => {
+    const db = new FakeD1();
+    const calls: FetchCall[] = [];
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.includes("/app_installations")) {
+        return new Response(JSON.stringify({ error: "forbidden" }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: { message: "Resource not found" } }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const app = createApp(makeDeps(fetchFn));
+    const res = await app.request("http://localhost/api/experience/exp_unknown", {
+      headers: { "x-whop-user-token": "token-member" },
+    }, makeEnv(db));
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: string; message?: string };
+    expect(body.error).toBe("experience_not_found");
+    expect(body.message).toBe(
+      "Whop API lookup failed (HTTP 404). Whop installations lookup failed (HTTP 403). (experience: exp_unknown)",
+    );
+    expect(calls).toHaveLength(2);
+  });
+
   it("unknown experience stays 404 and writes nothing", async () => {
     const db = new FakeD1();
     const calls: FetchCall[] = [];
@@ -161,7 +241,8 @@ describe("experience → company resolution", () => {
     const body = (await res.json()) as { error: string; message?: string };
     expect(body.error).toBe("experience_not_found");
     expect(body.message).toBe("Whop API lookup failed (HTTP 404). (experience: exp_unknown)");
-    expect(calls).toHaveLength(1);
+    // single-get 404 + installations + account-scoped list (finds nothing)
+    expect(calls).toHaveLength(3);
     expect(db.rows("experiences")).toHaveLength(0);
     expect(db.rows("companies")).toHaveLength(0);
   });

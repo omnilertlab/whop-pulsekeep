@@ -273,6 +273,16 @@ export async function processWebhookEvent(env: Env, event: WebhookEvent, webhook
   const now = nowIso();
   const type = event.type ?? "unknown";
 
+  // Cache the experience → company mapping from ANY event carrying an
+  // experience_id (member / membership / experience webhooks), so the
+  // Experience view resolves from D1 even when the Whop lookup 404s for
+  // product-gated (non-public) experiences. Idempotent upsert; the
+  // per-type handlers below keep their own row writes.
+  const experienceId = asString(data.experience_id);
+  if (accountId && experienceId) {
+    await upsertExperience(env.DB, { id: experienceId, company_id: accountId, title: null });
+  }
+
   switch (type) {
     case "app_installation.created": {
       if (!accountId) return;
@@ -305,13 +315,6 @@ export async function processWebhookEvent(env: Env, event: WebhookEvent, webhook
       await env.DB.prepare("UPDATE member_progress SET last_seen_at = ? WHERE company_id = ? AND user_id = ?")
         .bind(now, accountId, userId)
         .run();
-      // Cache the experience → company mapping so the Experience view
-      // resolves from D1 on repeat loads (the live API lookup is the
-      // fallback when no row exists yet).
-      const experienceId = asString(data.experience_id);
-      if (experienceId) {
-        await upsertExperience(env.DB, { id: experienceId, company_id: accountId, title: null });
-      }
       return;
     }
     case "membership.activated": {
