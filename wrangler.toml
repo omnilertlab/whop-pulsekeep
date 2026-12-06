@@ -1,0 +1,29 @@
+name = "pulsekeep"
+main = "src/worker.ts"
+compatibility_date = "2025-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# ZERO Cloudflare Cron Triggers by design (shared Free account already 1/5 used).
+# Event-driven Whop webhooks + lazy read-time evaluation only. Do NOT add [triggers].
+
+[[d1_databases]]
+binding = "DB"
+database_name = "omnilert-whop-db"
+database_id = "cdc11009-4b6a-4a15-a89e-cd5f2215b016"
+migrations_dir = "migrations"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[vars]
+WHOP_API_VERSION_DATE = "2026-12-04-3"
+WHOP_JWKS_URL = "https://api.whop.com/.well-known/jwks.json"
+WHOP_API_BASE = "https://api.whop.com/api/v1"
+
+# Secrets (set via `wrangler secret put`, NEVER committed):
+#   WHOP_APP_ID        — app_... id from the Whop Developer Dashboard (Phase 6)
+#   WHOP_API_KEY       — server-only Whop API key
+#   WHOP_WEBHOOK_SECRET — ws_... signing secret from the v1 webhook registration
+#   TELEGRAM_BOT_TOKEN — Telegram bot token for seller risk alerts (optional)
