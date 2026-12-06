@@ -192,36 +192,4 @@ describe("fresh-install experience resolution", () => {
     expect(dashJson.activation.reason).toContain("403");
     expect(db.rows("experiences")).toHaveLength(0);
   });
-
-  it("the token-claims diagnostic records only claim KEYS, and only when flagged", async () => {
-    const db = new FakeD1();
-    await seedCompany(db, { id: "biz_A", slug: "company-a", title: "Company A" });
-    const depsWithPayload: AppDeps = {
-      verifyUserToken: async () => ({
-        userId: "member_1",
-        payload: { sub: "member_1", aud: "app_test123", iss: "urn:whopcom:exp-proxy", company_id: "biz_A" },
-      }),
-      checkAccess: async () => CUSTOMER,
-      fetchFn: makeFreshInstallFetch(),
-    };
-    const app = createApp(depsWithPayload);
-
-    // Flag off: no debug row is written.
-    const off = await app.request("http://localhost/api/experience/exp_new", {
-      headers: { "x-whop-user-token": "token-member" },
-    }, makeEnv(db));
-    expect(off.status).toBe(404);
-    expect(db.rows("webhook_receipts")).toHaveLength(0);
-
-    // Flag on: the debug row carries the sorted claim keys — never values.
-    const on = await app.request("http://localhost/api/experience/exp_new", {
-      headers: { "x-whop-user-token": "token-member" },
-    }, makeEnv(db, { PULSEKEEP_DEBUG_TOKEN_CLAIMS: "1" }));
-    expect(on.status).toBe(404);
-    const debug = db.rows("webhook_receipts");
-    expect(debug).toHaveLength(1);
-    expect(debug[0]).toMatchObject({ webhook_id: "debug-jwt-claims", event_type: "jwt_claim_keys" });
-    expect(JSON.parse(debug[0].account_id as string)).toEqual(["aud", "company_id", "iss", "sub"]);
-    expect(debug[0].account_id).not.toContain("biz_A");
-  });
 });

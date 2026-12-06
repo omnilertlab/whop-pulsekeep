@@ -29,11 +29,17 @@ function ApiStateMessage({ error, onRetry }: { error: ApiError; onRetry: () => v
   // hitting it would read it as a broken app. Show the guided setup card
   // instead; opening the Dashboard tab caches the mapping (1-click
   // activation) and "Try again" then renders the member view.
+  // Fresh-install state (6 Dec 2026): no webhook or API call can link a
+  // product-gated hub before its first member joins — the experiences list
+  // returns empty for gated hubs and the token carries no company claim —
+  // so the hub links automatically when the first member joins (the
+  // member.created webhook writes the row). Until then, say so plainly
+  // instead of promising a Dashboard action that cannot link it.
   if (error.status === 404 && error.code === "experience_not_found") {
     return (
       <EmptyState
-        title="Finish 1-click activation"
-        body="PulseKeep is installed, but this hub isn't linked yet. Open the PulseKeep Dashboard tab to finish 1-click activation, then come back here and try again."
+        title="Hub not linked yet"
+        body="PulseKeep is installed, but this hub isn't linked yet. It links automatically when the first member joins — come back here once someone has joined, or check the link status in the PulseKeep Dashboard tab."
         actionLabel="Try again"
         onAction={onRetry}
       />

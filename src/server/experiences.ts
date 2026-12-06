@@ -29,19 +29,24 @@
 // work with a Company key; with the App key it fails closed and the
 // resolver falls back to the D1 row.
 //
-// FRESH-INSTALL FIX (6 Dec 2026): no webhook writes the D1 row on a fresh
-// install — app_installation.created carries no experience_id (its payload
-// is account + app + installation record only) and only member.created /
-// member.updated carry one, firing only after a member joins. So a reviewer
-// who opens /experiences/:id first sees a raw 404. The fix has two parts:
-// (1) GET /experiences (listExperience, bearerAuth [] — NO scope required,
-// live OpenAPI spec) is callable with the App key, and the Seller Dashboard
-// knows its companyId from the URL, so loading the dashboard lists the
-// company's experiences and caches every mapping in D1 (syncAccountExperiences
-// below — the "1-click activation"); (2) the Experience client renders a
-// guided setup card instead of a raw error when the experience is unmapped.
-// The D1/webhook path remains the resolver for product-gated hubs — webhook
-// ingestion must work for the Experience view to render.
+// FRESH-INSTALL FINDING (6 Dec 2026, live-proven): no webhook writes the
+// D1 row on a fresh install — app_installation.created carries no
+// experience_id and only member.created/updated do, firing only after a
+// member joins. And NO server-side lookup can link a product-gated hub
+// before that: GET /experiences/{id} 404s for gated hubs, GET /experiences
+// (list) SUCCEEDS but returns an empty array for them (live-proven via the
+// dashboard activation line, 6 Dec 2026), GET /app_installations 403s (the
+// App key lacks the scopes), checkAccess returns only {has_access,
+// access_level}, and the verified JWT carries only aud/exp/iat/iss/sub
+// (live-proven via a keys-only diagnostic, 6 Dec 2026) — no company or
+// experience claim. The Experience path accepts only [experienceId] and
+// [restPath] (docs), so no company placeholder either. The dashboard sync
+// (below) still caches every PUBLIC experience it can list, and the member
+// webhooks remain the real resolver for gated hubs (any event carrying
+// experience_id upserts the row — see webhooks.ts + webhooks.test.ts). An
+// unmapped Experience therefore renders a guided setup card that says so
+// plainly (Experience.tsx) instead of promising a Dashboard action that
+// cannot link it.
 
 import { WHOP_API_VERSION_DATE, type Env } from "./env";
 import { upsertExperience } from "./db";
@@ -267,11 +272,13 @@ export interface SyncExperiencesResult {
 /**
  * Cache every experience → company mapping for one account in D1.
  * The Seller Dashboard calls this on load (it knows its companyId from the
- * URL) — the "1-click activation" that heals a fresh install, where no
- * webhook has written the row yet. Best-effort by design: any failure
+ * URL). Live-proven 6 Dec 2026: the list returns PUBLIC experiences only —
+ * a product-gated hub never appears, so this cannot heal a gated fresh
+ * install (the member webhooks are the real resolver there). It still
+ * links public hubs, and the outcome is returned so the dashboard can
+ * show whether the list worked. Best-effort by design: any failure
  * returns listOk:false / synced:0 and never throws, so a failed list never
- * blocks the dashboard. The result is returned to the dashboard so the
- * seller (and the activation line) can see whether the list worked.
+ * blocks the dashboard.
  */
 export async function syncAccountExperiences(
   env: Env,

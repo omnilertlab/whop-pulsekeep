@@ -249,24 +249,6 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
   app.get("/api/experience/:experienceId", async (c) => {
     const auth = await authenticate(c, deps);
     if (auth instanceof Response) return auth;
-    // TEMPORARY diagnostic (6 Dec 2026, remove after reading): when the
-    // PULSEKEEP_DEBUG_TOKEN_CLAIMS flag is set, record the verified token's
-    // claim KEYS (never values — values could be sensitive) into D1 so we
-    // can learn whether the JWT carries company/experience metadata for
-    // fresh-install resolution. Stored as a webhook_receipts row (that
-    // table has no company FK — the experiences table rejected the debug
-    // row). Best-effort; never breaks the route.
-    if (c.env.PULSEKEEP_DEBUG_TOKEN_CLAIMS === "1" && auth.payload) {
-      try {
-        await c.env.DB.prepare(
-          "INSERT OR REPLACE INTO webhook_receipts (webhook_id, event_type, account_id) VALUES (?, ?, ?)",
-        )
-          .bind("debug-jwt-claims", "jwt_claim_keys", JSON.stringify(Object.keys(auth.payload).sort()))
-          .run();
-      } catch {
-        // Diagnostic only — ignore.
-      }
-    }
     const experienceId = c.req.param("experienceId");
     const access = await runCheckAccess(c, deps, auth.userId, experienceId);
     if (access instanceof Response) return access;
@@ -442,14 +424,14 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const plan = (company.plan ?? "free") as Plan;
 
     // Fresh-install activation (6 Dec 2026): the Experience view resolves
-    // via a D1 experiences row, but no webhook writes that row on a fresh
-    // install — app_installation.created carries no experience_id and only
-    // member.created/updated do, firing only after a member joins. The
-    // dashboard knows its companyId from the URL, so loading it lists the
-    // company's experiences (GET /experiences, no scope required) and caches
-    // every mapping in D1. Best-effort: a failed list never blocks the load.
-    // The activation outcome rides in the response so the seller sees
-    // whether their hubs linked (and why not, if the list failed).
+    // via a D1 experiences row. Loading the dashboard lists the company's
+    // experiences (GET /experiences, no scope required) and caches every
+    // mapping it returns — live-proven to cover PUBLIC hubs only (a
+    // product-gated hub never appears in the list), so gated hubs link
+    // when their first member joins via the member webhooks. Best-effort:
+    // a failed list never blocks the load. The activation outcome rides in
+    // the response so the seller sees whether their hubs linked (and why
+    // not, if the list failed).
     const activation = await syncAccountExperiences(c.env, companyId, deps.fetchFn);
 
     const [{ results: members }, { results: risks }, { results: wins }] = await Promise.all([
