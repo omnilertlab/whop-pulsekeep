@@ -24,6 +24,21 @@ const PRESET_ICONS: Record<PresetKey, typeof TrendingUp> = {
 };
 
 function ApiStateMessage({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+  // Unmapped experience (fresh install, no D1 row yet, Whop lookup 404s a
+  // product-gated hub): NEVER show the raw resolver error — a reviewer
+  // hitting it would read it as a broken app. Show the guided setup card
+  // instead; opening the Dashboard tab caches the mapping (1-click
+  // activation) and "Try again" then renders the member view.
+  if (error.status === 404 && error.code === "experience_not_found") {
+    return (
+      <EmptyState
+        title="Finish 1-click activation"
+        body="PulseKeep is installed, but this hub isn't linked yet. Open the PulseKeep Dashboard tab to finish 1-click activation, then come back here and try again."
+        actionLabel="Try again"
+        onAction={onRetry}
+      />
+    );
+  }
   const title =
     error.status === 401
       ? "Sign in via Whop"

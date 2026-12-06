@@ -30,7 +30,7 @@ import {
   upsertCompany,
   upsertExperience,
 } from "./server/db";
-import { findExperienceInAccount, listAppInstallations, retrieveExperience } from "./server/experiences";
+import { findExperienceInAccount, listAppInstallations, retrieveExperience, syncAccountExperiences } from "./server/experiences";
 import { canPublishWin, canAddTrack, getTierUsage, limitsFor, type Plan } from "./server/tiers";
 import { PRESETS, type PresetKey } from "./shared/presets";
 import { handlePublicWins } from "./server/embed";
@@ -420,6 +420,15 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const company = await getCompanyById(c.env.DB, companyId);
     if (!company) return jsonError(404, { error: "company_not_found" });
     const plan = (company.plan ?? "free") as Plan;
+
+    // Fresh-install activation (6 Dec 2026): the Experience view resolves
+    // via a D1 experiences row, but no webhook writes that row on a fresh
+    // install — app_installation.created carries no experience_id and only
+    // member.created/updated do, firing only after a member joins. The
+    // dashboard knows its companyId from the URL, so loading it lists the
+    // company's experiences (GET /experiences, no scope required) and caches
+    // every mapping in D1. Best-effort: a failed list never blocks the load.
+    await syncAccountExperiences(c.env, companyId, deps.fetchFn);
 
     const [{ results: members }, { results: risks }, { results: wins }] = await Promise.all([
       c.env.DB.prepare("SELECT * FROM member_progress WHERE company_id = ?").bind(companyId).all(),

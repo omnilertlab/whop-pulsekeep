@@ -73,7 +73,16 @@ function makeDeps(
     checkAccess: async (_env: Env, userId: string, resourceId: string) => {
       return accessMap[`${userId}:${resourceId}`] ?? NO_ACCESS;
     },
-    fetchFn: opts.fetchFn,
+    // The dashboard GET syncs the company's experiences from Whop on load
+    // (fresh-install activation). Tests that do not inject their own fetch
+    // answer the list with zero experiences instead of hitting the network.
+    fetchFn:
+      opts.fetchFn ??
+      ((async () =>
+        new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch),
   };
 }
 

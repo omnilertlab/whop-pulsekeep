@@ -48,6 +48,14 @@ function makeDeps(accessMap: AccessMap, opts: { accessDown?: boolean } = {}): Ap
       if (opts.accessDown) throw new AccessCheckUnavailable("down");
       return accessMap[`${userId}:${resourceId}`] ?? NO_ACCESS;
     },
+    // The dashboard GET now syncs the company's experiences from Whop on
+    // load (fresh-install activation). These tests never need the live API,
+    // so answer the list with zero experiences instead of hitting the network.
+    fetchFn: (async () =>
+      new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch,
   };
 }
 

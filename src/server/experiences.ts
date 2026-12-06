@@ -27,12 +27,24 @@
 // developer:basic:read (live OpenAPI spec), none of which is among the
 // app's 7 granted permissions. So the installations fallback can only
 // work with a Company key; with the App key it fails closed and the
-// resolver falls back to the D1 row, which webhooks populate (any event
-// carrying experience_id + account_id upserts it). The D1/webhook path
-// is therefore the real resolver for product-gated hubs — webhook
+// resolver falls back to the D1 row.
+//
+// FRESH-INSTALL FIX (6 Dec 2026): no webhook writes the D1 row on a fresh
+// install — app_installation.created carries no experience_id (its payload
+// is account + app + installation record only) and only member.created /
+// member.updated carry one, firing only after a member joins. So a reviewer
+// who opens /experiences/:id first sees a raw 404. The fix has two parts:
+// (1) GET /experiences (listExperience, bearerAuth [] — NO scope required,
+// live OpenAPI spec) is callable with the App key, and the Seller Dashboard
+// knows its companyId from the URL, so loading the dashboard lists the
+// company's experiences and caches every mapping in D1 (syncAccountExperiences
+// below — the "1-click activation"); (2) the Experience client renders a
+// guided setup card instead of a raw error when the experience is unmapped.
+// The D1/webhook path remains the resolver for product-gated hubs — webhook
 // ingestion must work for the Experience view to render.
 
 import { WHOP_API_VERSION_DATE, type Env } from "./env";
+import { upsertExperience } from "./db";
 import type { FetchFn } from "./whop";
 
 export interface RetrievedExperience {
@@ -170,33 +182,35 @@ export async function listAppInstallations(
   return { ok: true, accounts };
 }
 
-export interface FoundExperience {
-  companyId: string;
+export interface ListedExperience {
+  id: string;
+  companyId: string | null;
   companyTitle: string | null;
   name: string | null;
 }
 
-export type FindExperienceResult =
-  | { ok: true; found: FoundExperience | null }
+export type ListExperiencesResult =
+  | { ok: true; experiences: ListedExperience[] }
   | { ok: false; reason: string };
 
 /**
- * Find one experience inside one account's app-powered list.
- * GET /experiences?account_id={biz}&app_id={app} — the list is
- * account-scoped, so a match confirms the owning company even when the
- * experience is product-gated (non-public) and the legacy single-get
- * 404s. First page only (first=100). A found item's own company object
- * is authoritative; the account filter is the search scope.
+ * List every experience of one account powered by this app.
+ * GET /experiences?account_id={biz}&app_id={app} — listExperience,
+ * bearerAuth [] (NO scope required, live OpenAPI spec), so it works with
+ * the App key where GET /app_installations 403s. Whether the list returns
+ * product-gated (non-public) experiences is NOT documented (the docs call
+ * the items "PublicExperience") — the live dashboard-sync proof on
+ * 6 Dec 2026 decides it; a list that omits them returns ok:true with
+ * fewer items, never an error. First page only (first=100).
  */
-export async function findExperienceInAccount(
+export async function listAccountExperiences(
   env: Env,
   accountId: string,
-  experienceId: string,
   fetcher: FetchFn = fetch,
-): Promise<FindExperienceResult> {
+): Promise<ListExperiencesResult> {
   if (!env.WHOP_API_KEY) return { ok: false, reason: "Whop API key is not configured." };
   if (!env.WHOP_APP_ID) return { ok: false, reason: "Whop app id is not configured." };
-  if (!accountId || !experienceId) return { ok: true, found: null };
+  if (!accountId) return { ok: true, experiences: [] };
   const base = (env.WHOP_API_BASE || "https://api.whop.com/api/v1").replace(/\/$/, "");
   const url =
     `${base}/experiences?account_id=${encodeURIComponent(accountId)}` +
@@ -223,17 +237,89 @@ export async function findExperienceInAccount(
   if (!isRecord(data) || !Array.isArray(data.data)) {
     return { ok: false, reason: "Whop API returned an unexpected response." };
   }
+  const experiences: ListedExperience[] = [];
   for (const item of data.data) {
-    if (!isRecord(item) || asString(item.id) !== experienceId) continue;
+    if (!isRecord(item)) continue;
+    const id = asString(item.id);
+    if (!id) continue;
     const company = isRecord(item.company) ? item.company : null;
-    const companyId = company ? asString(company.id) : null;
+    experiences.push({
+      id,
+      companyId: company ? asString(company.id) : null,
+      companyTitle: company ? asString(company.title) : null,
+      name: asString(item.name),
+    });
+  }
+  return { ok: true, experiences };
+}
+
+/**
+ * Cache every experience → company mapping for one account in D1.
+ * The Seller Dashboard calls this on load (it knows its companyId from the
+ * URL) — the "1-click activation" that heals a fresh install, where no
+ * webhook has written the row yet. Best-effort by design: any failure
+ * returns 0 and never throws, so a failed list never blocks the dashboard.
+ */
+export async function syncAccountExperiences(
+  env: Env,
+  accountId: string,
+  fetcher: FetchFn = fetch,
+): Promise<number> {
+  try {
+    const listed = await listAccountExperiences(env, accountId, fetcher);
+    if (!listed.ok) return 0;
+    let synced = 0;
+    for (const exp of listed.experiences) {
+      await upsertExperience(env.DB, {
+        id: exp.id,
+        company_id: exp.companyId ?? accountId,
+        title: exp.name,
+      });
+      synced += 1;
+    }
+    return synced;
+  } catch {
+    return 0;
+  }
+}
+
+export interface FoundExperience {
+  companyId: string;
+  companyTitle: string | null;
+  name: string | null;
+}
+
+export type FindExperienceResult =
+  | { ok: true; found: FoundExperience | null }
+  | { ok: false; reason: string };
+
+/**
+ * Find one experience inside one account's app-powered list.
+ * GET /experiences?account_id={biz}&app_id={app} — the list is
+ * account-scoped, so a match confirms the owning company even when the
+ * experience is product-gated (non-public) and the legacy single-get
+ * 404s. First page only (first=100). A found item's own company object
+ * is authoritative; the account filter is the search scope.
+ */
+export async function findExperienceInAccount(
+  env: Env,
+  accountId: string,
+  experienceId: string,
+  fetcher: FetchFn = fetch,
+): Promise<FindExperienceResult> {
+  if (!accountId || !experienceId) return { ok: true, found: null };
+  const listed = await listAccountExperiences(env, accountId, fetcher);
+  if (!listed.ok) return { ok: false, reason: listed.reason };
+  for (const item of listed.experiences) {
+    if (item.id !== experienceId) continue;
+    const companyId = item.companyId;
     if (!companyId) continue;
     return {
       ok: true,
       found: {
         companyId,
-        companyTitle: company ? asString(company.title) : null,
-        name: asString(item.name),
+        companyTitle: item.companyTitle,
+        name: item.name,
       },
     };
   }
