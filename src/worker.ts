@@ -26,13 +26,19 @@ import {
   listTracks,
   newId,
   nowIso,
+  slugify,
+  upsertCompany,
+  upsertExperience,
 } from "./server/db";
+import { retrieveExperience } from "./server/experiences";
 import { canPublishWin, canAddTrack, getTierUsage, limitsFor, type Plan } from "./server/tiers";
 import { PRESETS, type PresetKey } from "./shared/presets";
 import { handlePublicWins } from "./server/embed";
 import { handleWebhook } from "./server/webhooks";
 // [revenue] Seller-configured alert destinations + branding (notify.ts).
-// NOTE: webhooks.ts itself is owned by the monitoring agent — do not edit it.
+// NOTE: webhooks.ts was owned by the monitoring agent during the parallel
+// build phase; that ownership guard is retired — parent-authorized edits
+// (e.g. the experiences-row cache, 6 Dec 2026) are allowed.
 // This file only imports notify.ts helpers; the webhook call site that fires
 // sendRiskNotifications lives in webhooks.ts (see MONITORING.md).
 import {
@@ -119,13 +125,21 @@ async function readJsonBody(c: AppContext): Promise<Record<string, unknown> | nu
 }
 
 /**
- * Resolve the company for an experience: the experiences row wins, else the
- * ?company_id= query param the SPA passes (experiences are created by Whop
- * installs; a row may not exist yet on first load).
+ * Resolve the company for an experience, in order:
+ * 1. the experiences D1 row (written by webhooks / a prior API lookup);
+ * 2. the ?company_id= query param the SPA passes;
+ * 3. a live Whop API lookup (GET /experiences/{id} → company.id), cached
+ *    by writing the experiences row — plus a minimal company row when the
+ *    install webhook has not fired yet, so the view is self-healing.
+ * Steps 1–2 alone can never resolve a real install: nothing wrote the
+ * experiences table before this fix, and the Whop iframe URL carries no
+ * company_id. Returns null when the experience cannot be resolved — the
+ * caller keeps its 404 behaviour and never invents a company.
  */
 async function resolveExperienceCompany(
   c: AppContext,
   experienceId: string,
+  deps: AppDeps,
 ): Promise<{ companyId: string; companyTitle: string | null } | null> {
   const exp = await getExperience(c.env.DB, experienceId);
   if (exp) {
@@ -137,7 +151,26 @@ async function resolveExperienceCompany(
     const company = await getCompanyById(c.env.DB, companyId);
     return { companyId, companyTitle: company?.title ?? null };
   }
-  return null;
+  const retrieved = await retrieveExperience(c.env, experienceId, deps.fetchFn);
+  if (!retrieved) return null;
+  // Cache the mapping for repeat loads. The company row normally comes
+  // from the app_installation.created webhook; upsert it here too so the
+  // view works even if that webhook has not landed yet (upsertCompany
+  // preserves the plan on reinstall, so a later webhook merge is clean).
+  await upsertCompany(
+    c.env.DB,
+    {
+      id: retrieved.companyId,
+      slug: slugify(retrieved.companyRoute ?? retrieved.companyTitle ?? retrieved.companyId),
+      title: retrieved.companyTitle ?? retrieved.companyId,
+    },
+  );
+  await upsertExperience(c.env.DB, {
+    id: experienceId,
+    company_id: retrieved.companyId,
+    title: retrieved.name,
+  });
+  return { companyId: retrieved.companyId, companyTitle: retrieved.companyTitle };
 }
 
 function parseChecklist(json: string): Record<string, string> {
@@ -185,7 +218,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     if (access instanceof Response) return access;
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
 
-    const resolved = await resolveExperienceCompany(c, experienceId);
+    const resolved = await resolveExperienceCompany(c, experienceId, deps);
     if (!resolved) return jsonError(404, { error: "experience_not_found" });
     const { companyId, companyTitle } = resolved;
 
@@ -233,7 +266,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const access = await runCheckAccess(c, deps, auth.userId, experienceId);
     if (access instanceof Response) return access;
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
-    const resolved = await resolveExperienceCompany(c, experienceId);
+    const resolved = await resolveExperienceCompany(c, experienceId, deps);
     if (!resolved) return jsonError(404, { error: "experience_not_found" });
     const body = await readJsonBody(c);
     const goal = typeof body?.goal === "string" ? body.goal.trim() : "";
@@ -254,7 +287,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const access = await runCheckAccess(c, deps, auth.userId, experienceId);
     if (access instanceof Response) return access;
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
-    const resolved = await resolveExperienceCompany(c, experienceId);
+    const resolved = await resolveExperienceCompany(c, experienceId, deps);
     if (!resolved) return jsonError(404, { error: "experience_not_found" });
     const body = await readJsonBody(c);
     const stepId = typeof body?.step_id === "string" ? body.step_id : "";
@@ -287,7 +320,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const access = await runCheckAccess(c, deps, auth.userId, experienceId);
     if (access instanceof Response) return access;
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
-    const resolved = await resolveExperienceCompany(c, experienceId);
+    const resolved = await resolveExperienceCompany(c, experienceId, deps);
     if (!resolved) return jsonError(404, { error: "experience_not_found" });
     const body = await readJsonBody(c);
     const title = typeof body?.title === "string" ? body.title.trim() : "";

@@ -94,6 +94,32 @@ export async function getExperience(db: D1Database, id: string): Promise<Experie
     .first()) as ExperienceRow | null;
 }
 
+/**
+ * Upsert an experience row (experience → company mapping). Written by the
+ * Whop API fallback in resolveExperienceCompany and by member webhooks
+ * that carry an experience_id — never by the client. Title is best-effort
+ * (webhook events carry no name); the API lookup supplies the real name.
+ */
+export async function upsertExperience(
+  db: D1Database,
+  experience: { id: string; company_id: string; title: string | null },
+  now = nowIso(),
+): Promise<ExperienceRow> {
+  const existing = await getExperience(db, experience.id);
+  if (existing) {
+    await db
+      .prepare("UPDATE experiences SET company_id = ?, title = ? WHERE id = ?")
+      .bind(experience.company_id, experience.title ?? existing.title, experience.id)
+      .run();
+    return (await getExperience(db, experience.id)) as ExperienceRow;
+  }
+  await db
+    .prepare("INSERT INTO experiences (id, company_id, title, created_at) VALUES (?, ?, ?, ?)")
+    .bind(experience.id, experience.company_id, experience.title, now)
+    .run();
+  return (await getExperience(db, experience.id)) as ExperienceRow;
+}
+
 export async function getActiveTrack(db: D1Database, companyId: string): Promise<TrackRow | null> {
   const { results } = await db
     .prepare("SELECT * FROM onboarding_tracks WHERE company_id = ? AND is_active = ? ORDER BY created_at DESC LIMIT 1")

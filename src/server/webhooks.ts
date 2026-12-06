@@ -6,7 +6,7 @@
 // ctx.waitUntil in the worker route). Pin api_version "v1"; read account_id.
 
 import type { Env } from "./env";
-import { getCompanyById, getCompanyPlan, insertRiskEvent, newId, nowIso, slugify, upsertCompany } from "./db";
+import { getCompanyById, getCompanyPlan, insertRiskEvent, newId, nowIso, slugify, upsertCompany, upsertExperience } from "./db";
 import {
   formatInstallAlert,
   formatPlanAlert,
@@ -305,6 +305,13 @@ export async function processWebhookEvent(env: Env, event: WebhookEvent, webhook
       await env.DB.prepare("UPDATE member_progress SET last_seen_at = ? WHERE company_id = ? AND user_id = ?")
         .bind(now, accountId, userId)
         .run();
+      // Cache the experience → company mapping so the Experience view
+      // resolves from D1 on repeat loads (the live API lookup is the
+      // fallback when no row exists yet).
+      const experienceId = asString(data.experience_id);
+      if (experienceId) {
+        await upsertExperience(env.DB, { id: experienceId, company_id: accountId, title: null });
+      }
       return;
     }
     case "membership.activated": {
