@@ -160,7 +160,7 @@ describe("experience → company resolution", () => {
     expect(res.status).toBe(404);
     const body = (await res.json()) as { error: string; message?: string };
     expect(body.error).toBe("experience_not_found");
-    expect(body.message).toBe("Whop API lookup failed (HTTP 404).");
+    expect(body.message).toBe("Whop API lookup failed (HTTP 404). (experience: exp_unknown)");
     expect(calls).toHaveLength(1);
     expect(db.rows("experiences")).toHaveLength(0);
     expect(db.rows("companies")).toHaveLength(0);
@@ -172,8 +172,8 @@ describe("experience → company resolution", () => {
     const app = createApp(makeDeps(makeWhopFetch(calls)));
     const env = makeEnv(db);
     const expected: Record<string, string> = {
-      exp_boom: "Whop API lookup failed (network error).",
-      exp_malformed: "Whop API returned an unexpected response.",
+      exp_boom: "Whop API lookup failed (network error). (experience: exp_boom)",
+      exp_malformed: "Whop API returned an unexpected response. (experience: exp_malformed)",
     };
     for (const id of ["exp_boom", "exp_malformed"]) {
       const res = await app.request(`http://localhost/api/experience/${id}`, {
@@ -198,7 +198,7 @@ describe("experience → company resolution", () => {
     expect(res.status).toBe(404);
     const body = (await res.json()) as { error: string; message?: string };
     expect(body.error).toBe("experience_not_found");
-    expect(body.message).toBe("Whop API key is not configured.");
+    expect(body.message).toBe("Whop API key is not configured. (experience: exp_live)");
     expect(calls).toHaveLength(0);
   });
 

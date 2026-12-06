@@ -152,7 +152,7 @@ async function resolveExperienceCompany(
     return { companyId, companyTitle: company?.title ?? null };
   }
   const retrieved = await retrieveExperience(c.env, experienceId, deps.fetchFn);
-  if (!retrieved.ok) return { error: retrieved.reason };
+  if (!retrieved.ok) return { error: `${retrieved.reason} (experience: ${experienceId})` };
   const { companyId: liveCompanyId, companyTitle: liveTitle, companyRoute, name } = retrieved.experience;
   // Cache the mapping for repeat loads. The company row normally comes
   // from the app_installation.created webhook; upsert it here too so the
