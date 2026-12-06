@@ -253,14 +253,16 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     // PULSEKEEP_DEBUG_TOKEN_CLAIMS flag is set, record the verified token's
     // claim KEYS (never values — values could be sensitive) into D1 so we
     // can learn whether the JWT carries company/experience metadata for
-    // fresh-install resolution. Best-effort; never breaks the route.
+    // fresh-install resolution. Stored as a webhook_receipts row (that
+    // table has no company FK — the experiences table rejected the debug
+    // row). Best-effort; never breaks the route.
     if (c.env.PULSEKEEP_DEBUG_TOKEN_CLAIMS === "1" && auth.payload) {
       try {
-        await upsertExperience(c.env.DB, {
-          id: "debug-jwt-claims",
-          company_id: "debug",
-          title: JSON.stringify(Object.keys(auth.payload).sort()),
-        });
+        await c.env.DB.prepare(
+          "INSERT OR REPLACE INTO webhook_receipts (webhook_id, event_type, account_id) VALUES (?, ?, ?)",
+        )
+          .bind("debug-jwt-claims", "jwt_claim_keys", JSON.stringify(Object.keys(auth.payload).sort()))
+          .run();
       } catch {
         // Diagnostic only — ignore.
       }

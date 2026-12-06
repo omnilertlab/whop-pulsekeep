@@ -211,17 +211,17 @@ describe("fresh-install experience resolution", () => {
       headers: { "x-whop-user-token": "token-member" },
     }, makeEnv(db));
     expect(off.status).toBe(404);
-    expect(db.rows("experiences")).toHaveLength(0);
+    expect(db.rows("webhook_receipts")).toHaveLength(0);
 
     // Flag on: the debug row carries the sorted claim keys — never values.
     const on = await app.request("http://localhost/api/experience/exp_new", {
       headers: { "x-whop-user-token": "token-member" },
     }, makeEnv(db, { PULSEKEEP_DEBUG_TOKEN_CLAIMS: "1" }));
     expect(on.status).toBe(404);
-    const debug = db.rows("experiences");
+    const debug = db.rows("webhook_receipts");
     expect(debug).toHaveLength(1);
-    expect(debug[0]).toMatchObject({ id: "debug-jwt-claims", company_id: "debug" });
-    expect(JSON.parse(debug[0].title as string)).toEqual(["aud", "company_id", "iss", "sub"]);
-    expect(debug[0].title).not.toContain("biz_A");
+    expect(debug[0]).toMatchObject({ webhook_id: "debug-jwt-claims", event_type: "jwt_claim_keys" });
+    expect(JSON.parse(debug[0].account_id as string)).toEqual(["aud", "company_id", "iss", "sub"]);
+    expect(debug[0].account_id).not.toContain("biz_A");
   });
 });
