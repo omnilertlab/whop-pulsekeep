@@ -4,6 +4,7 @@
 // (except /api/public/* and /api/webhooks/*) requires x-whop-user-token.
 
 import { Hono, type Context } from "hono";
+import type { JWTPayload } from "jose";
 import { AuthError, verifyUserToken } from "./server/auth";
 import {
   AccessCheckUnavailable,
@@ -65,7 +66,7 @@ const SERVICE_VERSION = "0.1.0";
 type AppContext = Context<{ Bindings: Env }>;
 
 export interface AppDeps {
-  verifyUserToken?: (token: string, env: Env) => Promise<{ userId: string }>;
+  verifyUserToken?: (token: string, env: Env) => Promise<{ userId: string; payload?: JWTPayload }>;
   checkAccess?: (env: Env, userId: string, resourceId: string) => Promise<AccessResult>;
   fetchFn?: typeof fetch;
 }
@@ -74,19 +75,20 @@ function jsonError(status: number, body: Record<string, unknown>): Response {
   return Response.json(body, { status });
 }
 
-/** Authenticate an /api/* request. Returns userId or an error Response. */
+/** Authenticate an /api/* request. Returns userId + the verified token
+ * payload (payload is undefined for test doubles that only return a user). */
 async function authenticate(
   c: AppContext,
   deps: AppDeps,
-): Promise<{ userId: string } | Response> {
+): Promise<{ userId: string; payload?: JWTPayload } | Response> {
   const env = c.env;
   if (!env.WHOP_APP_ID) return jsonError(503, { error: "app_not_configured" });
   const token = c.req.header("x-whop-user-token");
   if (!token) return jsonError(401, { error: "unauthorized" });
   const verify = deps.verifyUserToken ?? ((t: string, e: Env) => verifyUserToken(t, e));
   try {
-    const { userId } = await verify(token, env);
-    return { userId };
+    const { userId, payload } = await verify(token, env);
+    return { userId, payload };
   } catch (err) {
     if (err instanceof AuthError && err.code === "app_not_configured") {
       return jsonError(503, { error: "app_not_configured" });
@@ -247,6 +249,22 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
   app.get("/api/experience/:experienceId", async (c) => {
     const auth = await authenticate(c, deps);
     if (auth instanceof Response) return auth;
+    // TEMPORARY diagnostic (6 Dec 2026, remove after reading): when the
+    // PULSEKEEP_DEBUG_TOKEN_CLAIMS flag is set, record the verified token's
+    // claim KEYS (never values — values could be sensitive) into D1 so we
+    // can learn whether the JWT carries company/experience metadata for
+    // fresh-install resolution. Best-effort; never breaks the route.
+    if (c.env.PULSEKEEP_DEBUG_TOKEN_CLAIMS === "1" && auth.payload) {
+      try {
+        await upsertExperience(c.env.DB, {
+          id: "debug-jwt-claims",
+          company_id: "debug",
+          title: JSON.stringify(Object.keys(auth.payload).sort()),
+        });
+      } catch {
+        // Diagnostic only — ignore.
+      }
+    }
     const experienceId = c.req.param("experienceId");
     const access = await runCheckAccess(c, deps, auth.userId, experienceId);
     if (access instanceof Response) return access;

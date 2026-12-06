@@ -12,6 +12,10 @@ export type Env = {
   WHOP_API_VERSION_DATE: string; // "2026-12-04-3" (wrangler [vars])
   WHOP_JWKS_URL: string; // https://api.whop.com/.well-known/jwks.json
   WHOP_API_BASE: string; // https://api.whop.com/api/v1
+  /** TEMPORARY diagnostic (6 Dec 2026): "1" records the verified token's
+   * claim KEYS (never values) into D1 on Experience loads, to learn whether
+   * the JWT carries company/experience metadata. Remove after reading. */
+  PULSEKEEP_DEBUG_TOKEN_CLAIMS?: string;
 };
 
 /** API version date pin for every Whop API call (v1 only). */
