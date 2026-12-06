@@ -8,6 +8,7 @@ export type Env = {
   WHOP_API_KEY?: string;
   WHOP_WEBHOOK_SECRET?: string; // ws_...
   TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string; // [WHOP] alerts channel; default -1005765585746 (see alerts.ts)
   WHOP_API_VERSION_DATE: string; // "2026-12-04-3" (wrangler [vars])
   WHOP_JWKS_URL: string; // https://api.whop.com/.well-known/jwks.json
   WHOP_API_BASE: string; // https://api.whop.com/api/v1

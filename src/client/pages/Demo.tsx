@@ -1,4 +1,14 @@
 import { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CreditCard,
+  Gauge,
+  ShoppingBag,
+  TrendingUp,
+  Trophy,
+  User,
+  Users,
+} from "lucide-react";
 import TopNav from "../components/TopNav";
 import Stat from "../components/Stat";
 import WinCard from "../components/WinCard";
@@ -13,11 +23,17 @@ import { PRESETS, type PresetKey } from "../../shared/presets";
 
 type View = "member" | "seller" | "wall";
 
-const VIEWS: { key: View; label: string }[] = [
-  { key: "member", label: "Member Experience" },
-  { key: "seller", label: "Seller Radar" },
-  { key: "wall", label: "Public Wins Wall" },
+const VIEWS: { key: View; label: string; short: string; icon: typeof User }[] = [
+  { key: "member", label: "Member Experience", short: "Member", icon: User },
+  { key: "seller", label: "Seller Radar", short: "Radar", icon: Gauge },
+  { key: "wall", label: "Public Wins Wall", short: "Wall", icon: Trophy },
 ];
+
+const PRESET_ICONS: Record<PresetKey, typeof TrendingUp> = {
+  trading: TrendingUp,
+  ecommerce: ShoppingBag,
+  coaching: Users,
+};
 
 const GOALS: Record<PresetKey, string[]> = {
   trading: ["Make my first profitable setup", "Trade with a strict risk rule", "Build a watchlist system"],
@@ -82,36 +98,40 @@ export default function Demo() {
     <div className="min-h-screen bg-canvas text-ink">
       <TopNav current="/demo" />
       <main className="mx-auto max-w-5xl px-4 pb-16">
-        <section className="pb-6 pt-8">
+        <section className="pb-6 pt-10">
           <h1 className="text-3xl font-bold tracking-tight">Live demo — no login</h1>
           <p className="mt-2 max-w-2xl leading-relaxed text-muted">
-            A sandbox running entirely in your browser on fixture data. Switch companies and views below —
-            nothing here calls the API, touches production data, or is saved.
+            A sandbox running entirely in your browser on demo data. Switch companies and views below —
+            nothing here talks to a server, touches production data, or is saved.
           </p>
         </section>
 
         {/* Company switcher */}
         <div className="flex flex-wrap gap-2" role="tablist" aria-label="Demo company">
-          {DEMO_COMPANIES.map((c) => (
-            <button
-              key={c.slug}
-              type="button"
-              role="tab"
-              aria-selected={c.slug === company.slug}
-              onClick={() => switchCompany(c.slug)}
-              className={`rounded-md border px-3 py-2 text-sm font-medium ${
-                c.slug === company.slug ? "border-emerald/50 bg-emerald/10 text-ink" : "border-hairline bg-surface text-muted hover:text-ink"
-              }`}
-            >
-              {c.title}
-              <span className="tnum ml-2 text-xs text-muted">
-                {c.preset === "trading" ? "Trading" : c.preset === "ecommerce" ? "E-Commerce" : "Coaching"} · {c.plan}
-              </span>
-            </button>
-          ))}
+          {DEMO_COMPANIES.map((c) => {
+            const CompanyIcon = PRESET_ICONS[c.preset];
+            return (
+              <button
+                key={c.slug}
+                type="button"
+                role="tab"
+                aria-selected={c.slug === company.slug}
+                onClick={() => switchCompany(c.slug)}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+                  c.slug === company.slug ? "border-emerald/50 bg-emerald/10 text-ink" : "border-hairline bg-surface text-muted hover:text-ink"
+                }`}
+              >
+                <CompanyIcon size={14} aria-hidden="true" />
+                {c.title}
+                <span className="tnum ml-1 text-xs text-muted">
+                  {c.preset === "trading" ? "Trading" : c.preset === "ecommerce" ? "E-Commerce" : "Coaching"} · {c.plan}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* View switcher */}
+        {/* View switcher — short labels on mobile so nothing cramps at 390px. */}
         <div className="mt-4 flex gap-1 rounded-lg border border-hairline bg-surface p-1" role="tablist" aria-label="Demo view">
           {VIEWS.map((v) => (
             <button
@@ -120,11 +140,13 @@ export default function Demo() {
               role="tab"
               aria-selected={view === v.key}
               onClick={() => setView(v.key)}
-              className={`flex-1 whitespace-nowrap rounded-md px-2 py-2 text-xs font-medium sm:text-sm ${
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
                 view === v.key ? "bg-canvas text-ink" : "text-muted hover:text-ink"
               }`}
             >
-              {v.label}
+              <v.icon size={14} aria-hidden="true" />
+              <span className="sm:hidden">{v.short}</span>
+              <span className="hidden sm:inline">{v.label}</span>
             </button>
           ))}
         </div>
@@ -132,8 +154,11 @@ export default function Demo() {
         {view === "member" ? (
           <section className="mt-6 space-y-6">
             {recoveryRisk ? (
-              <div className="rounded-lg border border-rose/40 bg-rose/10 p-4">
-                <h2 className="font-semibold text-rose">Your payment needs attention</h2>
+              <div className="rounded-xl border border-rose/40 bg-rose/10 p-4">
+                <h2 className="flex items-center gap-2 font-semibold text-rose">
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  Your payment needs attention
+                </h2>
                 <p className="mt-1 text-sm leading-relaxed text-muted">
                   {recoveryRisk.failure_message ??
                     "Your bank needs you to confirm this payment before your membership renews."}{" "}
@@ -143,8 +168,9 @@ export default function Demo() {
                   href={recoveryRisk.recovery_url ?? "#"}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-3 inline-block rounded-md bg-rose px-3 py-2 text-sm font-semibold text-white hover:opacity-90"
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-rose px-3 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
                 >
+                  <CreditCard size={15} aria-hidden="true" />
                   Fix my payment — {formatMoney(recoveryRisk.amount_cents, recoveryRisk.currency ?? "usd")}
                 </a>
                 <p className="mt-2 text-xs text-muted">Demo link — it goes nowhere real.</p>
@@ -251,7 +277,7 @@ export default function Demo() {
               {risk.length === 0 ? (
                 <EmptyState
                   title="No open risk"
-                  body="No failed payments, 3DS actions, cancellations, or silent members right now. The radar stays quiet until a webhook says otherwise."
+                  body="No failed payments, bank checks, cancellations, or silent members right now. The radar stays quiet until a payment fails or a member goes silent."
                 />
               ) : (
                 <ul className="space-y-2">

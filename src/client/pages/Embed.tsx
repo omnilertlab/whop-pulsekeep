@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
-import WinCard from "../components/WinCard";
+import { BadgeCheck } from "lucide-react";
 import EmptyState from "../components/EmptyState";
+import { PageSkeleton } from "../components/Skeleton";
+import { ShieldMark } from "../components/TopNav";
+// [revenue] Embed layouts: grid | marquee | badge (?layout=), plus proof cards.
+import { BadgeWall, GridWall, MarqueeWall } from "../components/EmbedLayouts";
+import { APP_STORE_URL } from "../../shared/links";
+import { embedWallUrl, parseEmbedLayout } from "../../shared/embedSnippets";
 import { ApiError, api, type PublicWinsResponse, type Win } from "../lib/api";
 import { getDemoPublicWins } from "../lib/demo";
 
@@ -53,24 +59,39 @@ export default function Embed({ slug }: { slug: string }) {
   }, [slug]);
 
   const wins: Win[] = data?.wins ?? [];
+  // [revenue] Layout from ?layout=grid|marquee|badge (default grid).
+  const layout = parseEmbedLayout(typeof window !== "undefined" ? window.location.search : null);
+  const accent = data?.company.accent ?? null;
+  const wallUrl =
+    typeof window !== "undefined"
+      ? embedWallUrl(window.location.origin, slug, "grid")
+      : `/embed/${slug}?layout=grid`;
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
       <main className="mx-auto max-w-3xl px-4 py-10">
         {loading ? (
-          <p className="py-16 text-center text-sm text-muted">Loading the wins wall…</p>
+          <PageSkeleton lines={3} />
         ) : error || !data ? (
           <EmptyState title="Wins wall unavailable" body={error ?? "This wins wall could not be loaded."} />
         ) : (
           <>
             <header className="text-center">
-              <h1 className="text-3xl font-bold tracking-tight">{data.company.title}</h1>
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-hairline bg-surface">
+                <ShieldMark size={26} />
+              </div>
+              <h1 className="mt-4 text-3xl font-bold tracking-tight">{data.company.title}</h1>
               <p className="mt-2 text-muted">Verified member wins — every one tied to real membership tenure.</p>
               {data.badge ? (
-                <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 py-1 text-xs font-medium text-emerald">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald" aria-hidden="true" />
+                <a
+                  href={APP_STORE_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 py-1 text-xs font-medium text-emerald transition-colors hover:border-emerald/40"
+                >
+                  <BadgeCheck size={13} aria-hidden="true" />
                   Verified by PulseKeep
-                </p>
+                </a>
               ) : null}
             </header>
             {wins.length === 0 ? (
@@ -80,18 +101,42 @@ export default function Embed({ slug }: { slug: string }) {
                   body="Approved member wins appear here, newest first. The seller approves every win before it goes public."
                 />
               </div>
+            ) : layout === "marquee" ? (
+              <div className="mt-8">
+                <MarqueeWall wins={wins} wallUrl={wallUrl} accent={accent} />
+                <p className="mt-3 text-center text-xs text-muted">
+                  {wins.length} verified member {wins.length === 1 ? "win" : "wins"} —{" "}
+                  <a href={wallUrl} target="_blank" rel="noreferrer" className="text-ink underline underline-offset-2">
+                    see the full wall →
+                  </a>
+                </p>
+              </div>
+            ) : layout === "badge" ? (
+              <div className="mt-8">
+                <BadgeWall
+                  count={wins.length}
+                  hubName={data.company.title}
+                  wallUrl={wallUrl}
+                  showBadge={data.badge}
+                  accent={accent}
+                />
+              </div>
             ) : (
-              <div className="mt-8 space-y-3">
-                {wins.map((w) => (
-                  <WinCard key={w.id} win={w} showBadge={data.badge} />
-                ))}
+              <div className="mt-8">
+                <GridWall
+                  wins={wins}
+                  hubName={data.company.title}
+                  whiteLabel={data.company.white_label}
+                  accent={accent}
+                  showShare
+                />
               </div>
             )}
             <footer className="mt-10 border-t border-hairline pt-6 text-center text-xs leading-relaxed text-muted">
               {data.badge ? (
                 <p>
                   Wins verified by{" "}
-                  <a href="/" className="text-ink underline underline-offset-2">
+                  <a href={APP_STORE_URL} target="_blank" rel="noreferrer" className="text-ink underline underline-offset-2">
                     PulseKeep
                   </a>{" "}
                   — Member Activation &amp; Verified Wins for Whop.

@@ -80,16 +80,35 @@ Never trust client-supplied user ids: user id comes only from the verified JWT `
   purges the public embed cache for the company slug (Cache API delete on the embed URL).
 - `POST /api/dashboard/:companyId/risk/:riskId/dismiss` → status=dismissed.
 - `GET /api/dashboard/:companyId/export.csv` → Scale only; else 402 tier_limit. CSV of open risk.
+- `GET /api/dashboard/:companyId/alert-settings` → admin only; Pro/Scale only, else 402
+  `{error:"tier_limit", upgrade:"pro"}`. Returns masked alert destinations
+  `{discord_webhook_url: "••••••••"|null, telegram_configured, telegram_chat_id,
+  risk_alerts_enabled}` — secrets are never returned in full.
+- `POST /api/dashboard/:companyId/alert-settings` → admin only; Pro/Scale only. Body
+  `{discord_webhook_url?, telegram_bot_token?, telegram_chat_id?, risk_alerts_enabled?}`.
+  Bad destination → 400 `{error:"invalid_alert_settings"}`. Sending the masked placeholder
+  keeps the stored secret. Stored in `alert_settings` (migration 0002).
+- `POST /api/dashboard/:companyId/alert-settings/test` → admin only; Pro/Scale only. Sends a
+  test ping to the configured Discord/Telegram destinations; returns `{discord, telegram}`.
+  No destinations configured → 400 `{error:"alerts_not_configured"}`.
+- `POST /api/dashboard/:companyId/branding` → admin only; Scale only, else 402 tier_limit.
+  Body `{accent: "#rrggbb"|null, white_label: boolean}`. Bad accent → 400
+  `{error:"invalid_accent"}`. Updates `companies.accent/white_label` and purges the embed cache.
 - `POST /api/checkout` body `{plan:"pro"|"scale", company_id}` → admin only; creates Whop
   checkout configuration via WHOP_API_KEY (server-side, variant per tier, recurring, metadata
   `{company_id, plan}`); returns `{checkout_configuration_id, plan_id}` for
   `iframeSdk.inAppPurchase({planId, id})`. Without WHOP_API_KEY → 503 `{error:"billing_not_configured"}`.
 - `POST /api/webhooks/whop` → see Webhooks section. No auth header; HMAC verify only.
 - `GET /api/public/wins/:companySlug` → public, Cache API, `Cache-Control: public, max-age=60,
-  s-maxage=600`, JSON `{company:{slug,title,white_label}, wins:[{id, member_display, title,
+  s-maxage=600`, JSON `{company:{slug,title,white_label,accent}, wins:[{id, member_display, title,
   detail, amount_cents, currency, tenure_days, created_at}], badge: true|false}`.
-  `badge` = true unless company white_label (Scale). ZERO KV writes; ZERO D1 writes.
+  `badge` = true unless company white_label (Scale). `accent` = Scale brand colour or null.
+  ZERO KV writes; ZERO D1 writes.
 - `GET /embed/:companySlug` → SPA route rendering the public wall (client fetches the API above).
+  `?layout=grid` (default, masonry wall) | `?layout=marquee` (horizontal ticker) |
+  `?layout=badge` (compact pill with the real approved-wins count). Badge count comes from D1 —
+  never invented. Free/Pro walls carry a clickable "Verified by PulseKeep" badge linking to the
+  App Store listing; Scale white-label hides it and applies the brand accent.
 
 ## Webhooks v1 (BACKEND, src/server/webhooks.ts)
 - Header names: `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,<base64>`).

@@ -16,6 +16,7 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   risk_events: ["id"],
   webhook_receipts: ["webhook_id"],
   entitlements: ["company_id"],
+  alert_settings: ["company_id"],
 };
 
 const TABLES = Object.keys(PRIMARY_KEYS);

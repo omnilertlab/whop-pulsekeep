@@ -1,3 +1,4 @@
+import { Play, Sparkles } from "lucide-react";
 import { navigate } from "../App";
 
 export function ShieldMark({ size = 22 }: { size?: number }) {
@@ -16,14 +17,14 @@ export function ShieldMark({ size = 22 }: { size?: number }) {
 }
 
 const LINKS = [
-  { href: "/", label: "Product" },
-  { href: "/demo", label: "Live demo" },
+  { href: "/", label: "Product", icon: Sparkles },
+  { href: "/demo", label: "Live demo", icon: Play },
 ];
 
 export default function TopNav({ current = "/" }: { current?: string }) {
   return (
     <header className="sticky top-0 z-40 border-b border-hairline bg-canvas/90 backdrop-blur">
-      <div className="mx-auto flex h-12 max-w-5xl items-center gap-4 px-4">
+      <div className="mx-auto flex h-12 max-w-6xl items-center gap-4 px-4">
         <button
           type="button"
           onClick={() => navigate("/")}
@@ -39,11 +40,12 @@ export default function TopNav({ current = "/" }: { current?: string }) {
               key={l.href}
               type="button"
               onClick={() => navigate(l.href)}
-              className={`rounded-md px-2.5 py-1.5 text-sm ${
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm transition-colors ${
                 current === l.href ? "bg-surface text-ink" : "text-muted hover:text-ink"
               }`}
               aria-current={current === l.href ? "page" : undefined}
             >
+              <l.icon size={14} aria-hidden="true" />
               {l.label}
             </button>
           ))}
@@ -51,14 +53,14 @@ export default function TopNav({ current = "/" }: { current?: string }) {
         <div className="ml-auto flex items-center gap-2">
           <a
             href="mailto:hi@omnilert.tech"
-            className="hidden rounded-md px-2 py-1.5 text-sm text-muted hover:text-ink md:block"
+            className="hidden rounded-md px-2 py-1.5 text-sm text-muted transition-colors hover:text-ink md:block"
           >
             hi@omnilert.tech
           </a>
           <button
             type="button"
             onClick={() => navigate("/demo")}
-            className="rounded-md bg-emerald px-3 py-1.5 text-sm font-semibold text-[#09090B] hover:opacity-90"
+            className="rounded-md bg-emerald px-3 py-1.5 text-sm font-semibold text-[#09090B] transition-opacity hover:opacity-90"
           >
             Try the demo
           </button>

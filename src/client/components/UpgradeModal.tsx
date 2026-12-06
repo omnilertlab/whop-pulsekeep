@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Check, X } from "lucide-react";
 import { ApiError, api } from "../lib/api";
 import { TIERS, type Plan } from "../../shared/tiers";
 
@@ -8,8 +9,9 @@ import { TIERS, type Plan } from "../../shared/tiers";
  *
  * Checkout: POST /api/checkout returns {checkout_configuration_id, plan_id}
  * for Whop's in-app purchase. If the Whop iframe SDK is present we call
- * iframeSdk.inAppPurchase; otherwise we show the created checkout id and
- * point at Whop to complete it. No payment is ever taken in this window.
+ * iframeSdk.inAppPurchase; otherwise we tell the seller to complete the
+ * purchase in Whop. No payment is ever taken in this window, and no
+ * checkout reference is shown in the UI.
  */
 export default function UpgradeModal({
   open,
@@ -28,7 +30,6 @@ export default function UpgradeModal({
 }) {
   const [state, setState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
-  const [checkoutId, setCheckoutId] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -66,7 +67,6 @@ export default function UpgradeModal({
     setError(null);
     try {
       const res = await api.createCheckout(requiredPlan, companyId);
-      setCheckoutId(res.checkout_configuration_id);
       setState("done");
       const sdk = (window as unknown as { iframeSdk?: { inAppPurchase?: (args: { planId: string; id: string }) => void } })
         .iframeSdk;
@@ -88,8 +88,8 @@ export default function UpgradeModal({
       <div className="w-full max-w-md rounded-xl border border-hairline bg-surface p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <h2 className="text-lg font-semibold text-ink">Upgrade to {target.label}</h2>
-          <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-sm text-muted hover:text-ink" aria-label="Close">
-            ✕
+          <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-sm text-muted transition-colors hover:text-ink" aria-label="Close">
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
         <p className="mt-1 text-sm leading-relaxed text-muted">{reason}</p>
@@ -105,7 +105,7 @@ export default function UpgradeModal({
           <ul className="mt-3 space-y-1.5">
             {features[requiredPlan].map((f) => (
               <li key={f} className="flex items-start gap-2 text-sm text-muted">
-                <span className="text-emerald" aria-hidden="true">✓</span>
+                <Check size={14} className="mt-0.5 shrink-0 text-emerald" aria-hidden="true" />
                 {f}
               </li>
             ))}
@@ -114,8 +114,8 @@ export default function UpgradeModal({
 
         {state === "done" ? (
           <p className="mt-4 rounded-md border border-emerald/30 bg-emerald/10 p-3 text-sm leading-relaxed text-emerald">
-            Checkout created{checkoutId ? ` (${checkoutId})` : ""}. Complete the purchase in Whop to activate{" "}
-            {target.label} — your data and settings stay exactly as they are.
+            Checkout created. Complete the purchase in Whop to activate {target.label} — your data and
+            settings stay exactly as they are.
           </p>
         ) : null}
         {state === "error" && error ? (

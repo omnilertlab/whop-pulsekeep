@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
+import { AlertTriangle, CreditCard, ShoppingBag, TrendingUp, Users } from "lucide-react";
 import TopNav from "../components/TopNav";
 import Checklist from "../components/Checklist";
 import WinCard from "../components/WinCard";
 import EmptyState from "../components/EmptyState";
 import UpgradeModal from "../components/UpgradeModal";
+// [revenue] Members export approved wins as shareable proof cards.
+import ProofCardButton from "../components/ProofCardButton";
+import { PageSkeleton } from "../components/Skeleton";
 import { ApiError, api, formatMoney, type ExperienceResponse, type TrackStep } from "../lib/api";
 import { PRESETS, PRESET_KEYS, type PresetKey } from "../../shared/presets";
 
@@ -11,6 +15,12 @@ const GOALS: Record<PresetKey, string[]> = {
   trading: ["Make my first profitable setup", "Trade with a strict risk rule", "Build a watchlist system"],
   ecommerce: ["Get my first sale from the new page", "Fix the biggest funnel leak", "Collect my first testimonial"],
   coaching: ["Sign my first client", "Deliver a client quick win", "Systemise my first session"],
+};
+
+const PRESET_ICONS: Record<PresetKey, typeof TrendingUp> = {
+  trading: TrendingUp,
+  ecommerce: ShoppingBag,
+  coaching: Users,
 };
 
 function ApiStateMessage({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
@@ -142,7 +152,7 @@ export default function Experience({ experienceId }: { experienceId: string }) {
       <TopNav current={`/experiences/${experienceId}`} />
       <main className="mx-auto max-w-3xl px-4 pb-16">
         {loading ? (
-          <p className="py-16 text-center text-sm text-muted">Loading your experience…</p>
+          <PageSkeleton lines={2} />
         ) : error || !data ? (
           <div className="py-10">
             <ApiStateMessage error={error ?? new ApiError(0, "unknown_error", "Could not load this experience.")} onRetry={() => void load()} />
@@ -150,8 +160,11 @@ export default function Experience({ experienceId }: { experienceId: string }) {
         ) : (
           <>
             {recoveryRisk ? (
-              <div className="mt-6 rounded-lg border border-rose/40 bg-rose/10 p-4">
-                <h2 className="font-semibold text-rose">Your payment needs attention</h2>
+              <div className="mt-6 rounded-xl border border-rose/40 bg-rose/10 p-4">
+                <h2 className="flex items-center gap-2 font-semibold text-rose">
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  Your payment needs attention
+                </h2>
                 <p className="mt-1 text-sm leading-relaxed text-muted">
                   {recoveryRisk.failure_message ??
                     "Your bank needs you to confirm this payment before your membership renews."}{" "}
@@ -161,14 +174,15 @@ export default function Experience({ experienceId }: { experienceId: string }) {
                   href={recoveryRisk.recovery_url ?? "#"}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-3 inline-block rounded-md bg-rose px-3 py-2 text-sm font-semibold text-white hover:opacity-90"
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-rose px-3 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
                 >
+                  <CreditCard size={15} aria-hidden="true" />
                   Fix my payment — {formatMoney(recoveryRisk.amount_cents, recoveryRisk.currency ?? "usd")}
                 </a>
               </div>
             ) : null}
 
-            <section className="pb-6 pt-8">
+            <section className="pb-6 pt-10">
               <p className="text-sm text-muted">{data.company_title}</p>
               <h1 className="mt-1 text-3xl font-bold tracking-tight">
                 {data.goal ? "Your first week" : "Pick your goal — 30 seconds"}
@@ -183,7 +197,7 @@ export default function Experience({ experienceId }: { experienceId: string }) {
               ) : (
                 <p className="mt-2 leading-relaxed text-muted">
                   Three quick steps, then your 7-day checklist is built for you. Members who finish Day 1
-                  almost never refund in the first two weeks.
+                  have a reason to come back — activation is the cheapest save there is.
                 </p>
               )}
               {!data.goal && !pickerOpen ? (
@@ -206,20 +220,26 @@ export default function Experience({ experienceId }: { experienceId: string }) {
                   <>
                     <h2 className="mt-2 text-lg font-semibold">Which track fits you?</h2>
                     <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                      {PRESET_KEYS.map((key) => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setPickedPreset(key)}
-                          className={`rounded-lg border p-3.5 text-left ${
-                            pickedPreset === key ? "border-emerald/50 bg-emerald/10" : "border-hairline bg-canvas"
-                          }`}
-                          aria-pressed={pickedPreset === key}
-                        >
-                          <span className="block text-sm font-semibold text-ink">{PRESETS[key].label}</span>
-                          <span className="mt-1 block text-sm leading-relaxed text-muted">{PRESETS[key].tagline}</span>
-                        </button>
-                      ))}
+                      {PRESET_KEYS.map((key) => {
+                        const PresetIcon = PRESET_ICONS[key];
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setPickedPreset(key)}
+                            className={`rounded-lg border p-3.5 text-left transition-all duration-200 ${
+                              pickedPreset === key ? "border-emerald/50 bg-emerald/10" : "border-hairline bg-canvas hover:border-white/15"
+                            }`}
+                            aria-pressed={pickedPreset === key}
+                          >
+                            <span className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                              <PresetIcon size={15} className="shrink-0 text-emerald" aria-hidden="true" />
+                              {PRESETS[key].label}
+                            </span>
+                            <span className="mt-1 block text-sm leading-relaxed text-muted">{PRESETS[key].tagline}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                     <button
                       type="button"
@@ -349,11 +369,24 @@ export default function Experience({ experienceId }: { experienceId: string }) {
                   {data.wins_mine.map((w) => (
                     <div key={w.id}>
                       <WinCard win={w} />
-                      {w.status ? (
-                        <p className="mt-1 text-right text-xs text-muted">
-                          Status: {w.status === "approved" ? "Published" : w.status === "pending" ? "Pending approval" : "Not published"}
-                        </p>
-                      ) : null}
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                        {w.status ? (
+                          <p className="text-xs text-muted">
+                            Status: {w.status === "approved" ? "Published" : w.status === "pending" ? "Pending approval" : "Not published"}
+                          </p>
+                        ) : (
+                          <span />
+                        )}
+                        {/* [revenue] Approved wins export as a shareable proof card. */}
+                        {w.status === "approved" ? (
+                          <ProofCardButton
+                            win={w}
+                            hubName={data.company_title ?? "PulseKeep"}
+                            whiteLabel={data.white_label ?? false}
+                            accent={data.accent ?? null}
+                          />
+                        ) : null}
+                      </div>
                     </div>
                   ))}
                 </div>

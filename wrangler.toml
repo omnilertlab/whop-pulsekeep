@@ -26,4 +26,5 @@ WHOP_API_BASE = "https://api.whop.com/api/v1"
 #   WHOP_APP_ID        — app_... id from the Whop Developer Dashboard (Phase 6)
 #   WHOP_API_KEY       — server-only Whop API key
 #   WHOP_WEBHOOK_SECRET — ws_... signing secret from the v1 webhook registration
-#   TELEGRAM_BOT_TOKEN — Telegram bot token for seller risk alerts (optional)
+#   TELEGRAM_BOT_TOKEN — Telegram bot token for [WHOP] alerts (optional; no alerts sent without it)
+#   TELEGRAM_CHAT_ID   — [WHOP] alerts channel; defaults to -1005765585746, set only to override

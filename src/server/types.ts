@@ -98,6 +98,17 @@ export interface WebhookReceiptRow {
   received_at: string;
 }
 
+/** Seller-configured risk alert destinations (migration 0002). */
+export interface AlertSettingsRow {
+  company_id: string;
+  discord_webhook_url: string | null;
+  telegram_bot_token: string | null;
+  telegram_chat_id: string | null;
+  risk_alerts_enabled: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface EntitlementRow {
   company_id: string;
   plan: Plan;

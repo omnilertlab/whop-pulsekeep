@@ -31,6 +31,18 @@ import { canPublishWin, canAddTrack, getTierUsage, limitsFor, type Plan } from "
 import { PRESETS, type PresetKey } from "./shared/presets";
 import { handlePublicWins } from "./server/embed";
 import { handleWebhook } from "./server/webhooks";
+// [revenue] Seller-configured alert destinations + branding (notify.ts).
+// NOTE: webhooks.ts itself is owned by the monitoring agent — do not edit it.
+// This file only imports notify.ts helpers; the webhook call site that fires
+// sendRiskNotifications lives in webhooks.ts (see MONITORING.md).
+import {
+  AlertSettingsError,
+  alertsAllowed,
+  getAlertSettings,
+  maskAlertSettings,
+  saveAlertSettings,
+  sendTestNotification,
+} from "./server/notify";
 import {
   BillingNotConfigured,
   CheckoutError,
@@ -197,11 +209,15 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const winsMine = (results as unknown as VerifiedWinRow[]).filter((w) => w.status !== "rejected");
     // Member's own open payment-recovery rows (private 1-click recovery banner).
     const risk = await listOpenRiskForMember(c.env.DB, companyId, auth.userId);
+    // [revenue] White-label + accent drive proof-card export (Scale hides the footer).
+    const company = await getCompanyById(c.env.DB, companyId);
 
     return c.json({
       experience_id: experienceId,
       company_id: companyId,
       company_title: companyTitle,
+      white_label: company?.white_label === 1,
+      accent: company?.accent ?? null,
       goal: progress.goal,
       checklist: parseChecklist(progress.checklist_json),
       track: trackPayload,
@@ -338,7 +354,8 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     };
     const tracks = await listTracks(c.env.DB, companyId);
     return c.json({
-      company: { id: company.id, slug: company.slug, title: company.title },
+      // [revenue] accent + white_label drive the public wall + proof cards.
+      company: { id: company.id, slug: company.slug, title: company.title, accent: company.accent ?? null, white_label: company.white_label === 1 },
       plan,
       limits: limitsFor(plan),
       stats,
@@ -346,6 +363,98 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
       wins_pending: await listPendingWins(c.env.DB, companyId),
       tracks,
     });
+  });
+
+  // ---- Alert destinations + branding (admin only, tier-gated) ------------
+  // [revenue] Seller-configured Discord/Telegram risk alerts (Pro/Scale)
+  // and Scale white-label branding. Secrets are masked on read.
+  app.get("/api/dashboard/:companyId/alert-settings", async (c) => {
+    const auth = await authenticate(c, deps);
+    if (auth instanceof Response) return auth;
+    const companyId = c.req.param("companyId");
+    const access = await runCheckAccess(c, deps, auth.userId, companyId);
+    if (access instanceof Response) return access;
+    if (!isDashboardAdmin(access)) return jsonError(403, { error: "forbidden" });
+    const plan = await getCompanyPlan(c.env.DB, companyId);
+    if (!alertsAllowed(plan)) return jsonError(402, { error: "tier_limit", upgrade: "pro" });
+    const settings = await getAlertSettings(c.env.DB, companyId);
+    return c.json(maskAlertSettings(settings));
+  });
+
+  app.post("/api/dashboard/:companyId/alert-settings", async (c) => {
+    const auth = await authenticate(c, deps);
+    if (auth instanceof Response) return auth;
+    const companyId = c.req.param("companyId");
+    const access = await runCheckAccess(c, deps, auth.userId, companyId);
+    if (access instanceof Response) return access;
+    if (!isDashboardAdmin(access)) return jsonError(403, { error: "forbidden" });
+    const plan = await getCompanyPlan(c.env.DB, companyId);
+    if (!alertsAllowed(plan)) return jsonError(402, { error: "tier_limit", upgrade: "pro" });
+    const body = await readJsonBody(c);
+    if (!body) return jsonError(400, { error: "invalid_body" });
+    try {
+      const saved = await saveAlertSettings(c.env.DB, companyId, {
+        discord_webhook_url: typeof body.discord_webhook_url === "string" ? body.discord_webhook_url : null,
+        telegram_bot_token: typeof body.telegram_bot_token === "string" ? body.telegram_bot_token : null,
+        telegram_chat_id: typeof body.telegram_chat_id === "string" ? body.telegram_chat_id : null,
+        risk_alerts_enabled: body.risk_alerts_enabled === undefined ? undefined : body.risk_alerts_enabled === true,
+      });
+      return c.json(maskAlertSettings(saved));
+    } catch (err) {
+      if (err instanceof AlertSettingsError) {
+        return jsonError(err.status, { error: "invalid_alert_settings", message: err.message });
+      }
+      throw err;
+    }
+  });
+
+  app.post("/api/dashboard/:companyId/alert-settings/test", async (c) => {
+    const auth = await authenticate(c, deps);
+    if (auth instanceof Response) return auth;
+    const companyId = c.req.param("companyId");
+    const access = await runCheckAccess(c, deps, auth.userId, companyId);
+    if (access instanceof Response) return access;
+    if (!isDashboardAdmin(access)) return jsonError(403, { error: "forbidden" });
+    const plan = await getCompanyPlan(c.env.DB, companyId);
+    if (!alertsAllowed(plan)) return jsonError(402, { error: "tier_limit", upgrade: "pro" });
+    const company = await getCompanyById(c.env.DB, companyId);
+    if (!company) return jsonError(404, { error: "company_not_found" });
+    const settings = await getAlertSettings(c.env.DB, companyId);
+    if (!settings || (!settings.discord_webhook_url && !settings.telegram_bot_token)) {
+      return jsonError(400, { error: "alerts_not_configured" });
+    }
+    const result = await sendTestNotification(
+      settings,
+      company.title,
+      deps.fetchFn ?? fetch,
+    );
+    return c.json(result);
+  });
+
+  app.post("/api/dashboard/:companyId/branding", async (c) => {
+    const auth = await authenticate(c, deps);
+    if (auth instanceof Response) return auth;
+    const companyId = c.req.param("companyId");
+    const access = await runCheckAccess(c, deps, auth.userId, companyId);
+    if (access instanceof Response) return access;
+    if (!isDashboardAdmin(access)) return jsonError(403, { error: "forbidden" });
+    const plan = await getCompanyPlan(c.env.DB, companyId);
+    if (plan !== "scale") return jsonError(402, { error: "tier_limit", upgrade: "scale" });
+    const company = await getCompanyById(c.env.DB, companyId);
+    if (!company) return jsonError(404, { error: "company_not_found" });
+    const body = await readJsonBody(c);
+    if (!body) return jsonError(400, { error: "invalid_body" });
+    const accent = typeof body.accent === "string" ? body.accent.trim() : null;
+    if (accent !== null && !/^#[0-9a-fA-F]{6}$/.test(accent)) {
+      return jsonError(400, { error: "invalid_accent" });
+    }
+    const whiteLabel = body.white_label === true ? 1 : 0;
+    await c.env.DB.prepare("UPDATE companies SET accent = ?, white_label = ?, updated_at = ? WHERE id = ?")
+      .bind(accent, whiteLabel, nowIso(), companyId)
+      .run();
+    // Accent + badge render on the public wall — purge its cache.
+    await purgeEmbedCache(c, companyId);
+    return c.json({ accent, white_label: whiteLabel === 1 });
   });
 
   app.post("/api/dashboard/:companyId/tracks", async (c) => {

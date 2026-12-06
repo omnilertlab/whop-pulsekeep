@@ -102,6 +102,9 @@ export interface ExperienceResponse {
   experience_id: string;
   company_id: string;
   company_title: string;
+  /** [revenue] Scale white-label + accent for proof-card export. */
+  white_label?: boolean;
+  accent?: string | null;
   goal?: string | null;
   checklist: Record<string, string>;
   track?: Track | null;
@@ -126,7 +129,7 @@ export interface DashboardStats {
 }
 
 export interface DashboardResponse {
-  company: { id: string; slug: string; title: string };
+  company: { id: string; slug: string; title: string; accent?: string | null; white_label?: boolean };
   plan: Plan;
   limits: Record<string, number | boolean>;
   stats: DashboardStats;
@@ -136,9 +139,30 @@ export interface DashboardResponse {
 }
 
 export interface PublicWinsResponse {
-  company: { slug: string; title: string; white_label: boolean };
+  company: { slug: string; title: string; white_label: boolean; accent?: string | null };
   wins: Win[];
   badge: boolean;
+}
+
+/** Placeholder the server returns in place of a stored secret (see server/notify.ts). */
+export const MASKED_SECRET = "••••••••";
+
+/** Seller-configured risk alert destinations, as the API returns them (secrets masked). */
+export interface AlertSettings {
+  discord_webhook_url: string | null;
+  telegram_configured: boolean;
+  telegram_chat_id: string | null;
+  risk_alerts_enabled: boolean;
+}
+
+export interface TestAlertResult {
+  discord: boolean;
+  telegram: boolean;
+}
+
+export interface BrandingResponse {
+  accent: string | null;
+  white_label: boolean;
 }
 
 export interface MeResponse {
@@ -221,6 +245,8 @@ export const api = {
       experience_id: string;
       company_id: string;
       company_title: string;
+      white_label?: boolean;
+      accent?: string | null;
       goal?: string | null;
       checklist: Record<string, string>;
       track?: { id: string; preset?: string | null; title: string; steps_json?: unknown } | null;
@@ -231,6 +257,8 @@ export const api = {
       experience_id: raw.experience_id,
       company_id: raw.company_id,
       company_title: raw.company_title,
+      white_label: raw.white_label ?? false,
+      accent: raw.accent ?? null,
       goal: raw.goal ?? null,
       checklist: raw.checklist ?? {},
       track: raw.track ? parseTrack(raw.track) : null,
@@ -332,6 +360,32 @@ export const api = {
     apiFetch<CheckoutResponse>("/api/checkout", {
       method: "POST",
       body: JSON.stringify({ plan, company_id: companyId }),
+    }),
+  /** [revenue] Alert destinations (Pro/Scale). Secrets come back masked. */
+  getAlertSettings: (companyId: string) =>
+    apiFetch<AlertSettings>(`/api/dashboard/${encodeURIComponent(companyId)}/alert-settings`),
+  saveAlertSettings: (
+    companyId: string,
+    body: {
+      discord_webhook_url?: string | null;
+      telegram_bot_token?: string | null;
+      telegram_chat_id?: string | null;
+      risk_alerts_enabled?: boolean;
+    },
+  ) =>
+    apiFetch<AlertSettings>(`/api/dashboard/${encodeURIComponent(companyId)}/alert-settings`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  testAlertSettings: (companyId: string) =>
+    apiFetch<TestAlertResult>(`/api/dashboard/${encodeURIComponent(companyId)}/alert-settings/test`, {
+      method: "POST",
+    }),
+  /** [revenue] Brand accent + white-label (Scale only, server-enforced). */
+  saveBranding: (companyId: string, body: { accent?: string | null; white_label?: boolean }) =>
+    apiFetch<BrandingResponse>(`/api/dashboard/${encodeURIComponent(companyId)}/branding`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   getPublicWins: (slug: string) =>
     apiFetch<PublicWinsResponse>(`/api/public/wins/${encodeURIComponent(slug)}`),

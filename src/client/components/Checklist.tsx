@@ -1,3 +1,5 @@
+import { Check } from "lucide-react";
+import ProgressRing from "./ProgressRing";
 import type { TrackStep } from "../lib/api";
 
 export default function Checklist({
@@ -12,25 +14,42 @@ export default function Checklist({
   disabled?: boolean;
 }) {
   const doneCount = steps.filter((s) => done[s.id]).length;
+  const fraction = steps.length ? doneCount / steps.length : 0;
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-ink">7-Day Quick-Win Checklist</h2>
-        <span className="tnum text-sm text-muted">
-          {doneCount} / {steps.length} done
-        </span>
+      <div className="mb-3 flex items-center gap-3">
+        <ProgressRing
+          fraction={fraction}
+          size={52}
+          stroke={5}
+          label={`${doneCount}/${steps.length}`}
+          ariaLabel={`${doneCount} of ${steps.length} checklist steps done`}
+        />
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold text-ink">7-Day Quick-Win Checklist</h2>
+          <p className="mt-0.5 text-sm text-muted">
+            {doneCount === steps.length && steps.length > 0
+              ? "All 7 days done — you're activated."
+              : "One concrete action a day. Your first completion marks you activated."}
+          </p>
+        </div>
       </div>
       <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-surface">
         <div
-          className="h-full rounded-full bg-emerald transition-all"
-          style={{ width: `${steps.length ? (doneCount / steps.length) * 100 : 0}%` }}
+          className="h-full rounded-full bg-emerald transition-all duration-500"
+          style={{ width: `${fraction * 100}%` }}
         />
       </div>
       <ul className="space-y-2">
         {steps.map((step) => {
           const isDone = Boolean(done[step.id]);
           return (
-            <li key={step.id} className="rounded-lg border border-hairline bg-surface">
+            <li
+              key={step.id}
+              className={`rounded-lg border bg-surface transition-all duration-200 ${
+                isDone ? "border-emerald/30" : "border-hairline hover:border-white/15"
+              }`}
+            >
               <button
                 type="button"
                 disabled={disabled}
@@ -39,13 +58,11 @@ export default function Checklist({
                 aria-pressed={isDone}
               >
                 <span
-                  className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                  className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors duration-200 ${
                     isDone ? "border-emerald bg-emerald text-[#09090B]" : "border-hairline text-transparent"
                   }`}
                 >
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M2 6.5 4.8 9 10 3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
+                  <Check size={12} strokeWidth={3} aria-hidden="true" />
                 </span>
                 <span className="min-w-0">
                   <span className="flex flex-wrap items-center gap-2">

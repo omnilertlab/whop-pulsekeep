@@ -1,4 +1,16 @@
 import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  BadgeCheck,
+  Clock,
+  Download,
+  Layers,
+  Plus,
+  Sparkles,
+  Trophy,
+  UserX,
+  Users,
+} from "lucide-react";
 import TopNav from "../components/TopNav";
 import Stat from "../components/Stat";
 import WinCard from "../components/WinCard";
@@ -6,6 +18,10 @@ import RiskRow from "../components/RiskRow";
 import EmptyState from "../components/EmptyState";
 import UpgradeModal from "../components/UpgradeModal";
 import RevenueRiskGauge from "../components/RevenueRiskGauge";
+import { PageSkeleton } from "../components/Skeleton";
+// [revenue] Free-plan radar gate + Embed Studio (snippets, alerts, branding).
+import RiskGatePreview from "../components/RiskGatePreview";
+import EmbedStudio from "../components/EmbedStudio";
 import { ApiError, api, formatCount, formatMoney, type DashboardResponse } from "../lib/api";
 import { PRESETS, PRESET_KEYS, type PresetKey } from "../../shared/presets";
 import { TIERS } from "../../shared/tiers";
@@ -18,6 +34,8 @@ export default function Dashboard({ companyId }: { companyId: string }) {
   const [trackPreset, setTrackPreset] = useState<PresetKey>("trading");
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // [revenue] Brand saved in EmbedStudio — reflects immediately without a reload.
+  const [brand, setBrand] = useState<{ accent: string | null; white_label: boolean } | null>(null);
 
   async function load() {
     setLoading(true);
@@ -116,13 +134,16 @@ export default function Dashboard({ companyId }: { companyId: string }) {
   const plan = data?.plan ?? "free";
   const tier = TIERS[plan];
   const openRisk = data?.risk.filter((r) => r.status === "open") ?? [];
+  // [revenue] Brand state: saved value wins, else the server value.
+  const accent = brand?.accent ?? data?.company.accent ?? null;
+  const whiteLabel = brand?.white_label ?? data?.company.white_label ?? false;
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
       <TopNav current={`/dashboard/${companyId}`} />
       <main className="mx-auto max-w-5xl px-4 pb-16">
         {loading ? (
-          <p className="py-16 text-center text-sm text-muted">Loading your dashboard…</p>
+          <PageSkeleton lines={3} />
         ) : error || !data ? (
           <div className="py-10">
             <EmptyState
@@ -148,7 +169,7 @@ export default function Dashboard({ companyId }: { companyId: string }) {
           </div>
         ) : (
           <>
-            <section className="pb-6 pt-8">
+            <section className="pb-6 pt-10">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-3xl font-bold tracking-tight">{data.company.title}</h1>
                 <span className="rounded-full bg-surface px-2.5 py-1 text-xs font-medium text-muted">
@@ -156,8 +177,8 @@ export default function Dashboard({ companyId }: { companyId: string }) {
                 </span>
               </div>
               <p className="mt-2 leading-relaxed text-muted">
-                Activation first, proof second, radar underneath. Recovered revenue below is counted only —
-                a member acted after a PulseKeep touch.
+                Activation first, proof second, radar underneath. Recovered revenue below is counted only
+                when a member acts after a PulseKeep touch — never estimated.
               </p>
               {notice ? (
                 <p className="mt-3 rounded-md border border-hairline bg-surface p-3 text-sm text-muted">{notice}</p>
@@ -165,16 +186,16 @@ export default function Dashboard({ companyId }: { companyId: string }) {
             </section>
 
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="Active members" value={formatCount(data.stats.active_members)} sub={`${formatCount(data.stats.activated)} activated`} />
-              <Stat label="Silent members" value={formatCount(data.stats.silent)} tone="amber" sub="Joined, never activated" />
-              <Stat label="Revenue at risk" value={formatMoney(data.stats.revenue_at_risk_cents)} tone="rose" sub="per month, open risk" />
-              <Stat label="Recovered" value={formatMoney(data.stats.recovered_cents)} tone="emerald" sub="counted only, never estimated" />
+              <Stat label="Active members" value={formatCount(data.stats.active_members)} sub={`${formatCount(data.stats.activated)} activated`} icon={<Users size={13} aria-hidden="true" />} />
+              <Stat label="Silent members" value={formatCount(data.stats.silent)} tone="amber" sub="Joined, never activated" icon={<UserX size={13} aria-hidden="true" />} />
+              <Stat label="Revenue at risk" value={formatMoney(data.stats.revenue_at_risk_cents)} tone="rose" sub="per month, open risk" icon={<AlertTriangle size={13} aria-hidden="true" />} />
+              <Stat label="Recovered" value={formatMoney(data.stats.recovered_cents)} tone="emerald" sub="counted only, never estimated" icon={<BadgeCheck size={13} aria-hidden="true" />} />
             </div>
             <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="Wins published" value={formatCount(data.stats.wins_published)} tone="emerald" />
-              <Stat label="Wins pending" value={formatCount(data.stats.wins_pending)} tone="amber" sub="Awaiting your approval" />
-              <Stat label="Tracks" value={formatCount(data.tracks.length)} sub={plan === "free" ? "Free limit: 1 track" : "Unlimited on your plan"} />
-              <Stat label="Plan" value={tier.label} sub={`$${tier.price}/mo · ${plan === "free" ? "50 members" : plan === "pro" ? "500 members" : "unlimited members"}`} />
+              <Stat label="Wins published" value={formatCount(data.stats.wins_published)} tone="emerald" icon={<Trophy size={13} aria-hidden="true" />} />
+              <Stat label="Wins pending" value={formatCount(data.stats.wins_pending)} tone="amber" sub="Awaiting your approval" icon={<Clock size={13} aria-hidden="true" />} />
+              <Stat label="Tracks" value={formatCount(data.tracks.length)} sub={plan === "free" ? "Free limit: 1 track" : "Unlimited on your plan"} icon={<Layers size={13} aria-hidden="true" />} />
+              <Stat label="Plan" value={tier.label} sub={`$${tier.price}/mo · ${plan === "free" ? "50 members" : plan === "pro" ? "500 members" : "unlimited members"}`} icon={<Sparkles size={13} aria-hidden="true" />} />
             </div>
 
             <section className="mt-6">
@@ -191,15 +212,31 @@ export default function Dashboard({ companyId }: { companyId: string }) {
                   type="button"
                   onClick={() => void downloadCsv()}
                   disabled={busy}
-                  className="rounded-md border border-hairline px-3 py-1.5 text-sm text-muted hover:text-ink disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-hairline px-3 py-1.5 text-sm text-muted transition-colors hover:text-ink disabled:opacity-60"
                 >
+                  <Download size={14} aria-hidden="true" />
                   Export CSV {plan !== "scale" ? "(Scale)" : ""}
                 </button>
               </div>
               {openRisk.length === 0 ? (
                 <EmptyState
                   title="No open risk"
-                  body="No failed payments, 3DS actions, cancellations, trials ending, or silent members right now. When a webhook flags one, it lands here — named, priced, and ready to rescue."
+                  body="No failed payments, bank checks, cancellations, trials ending, or silent members right now. When a payment fails or a member goes silent, it lands here — named, priced, and ready to rescue."
+                />
+              ) : plan === "free" ? (
+                /* [revenue] Free sees its LIVE at-risk count + dollars only — the
+                   named radar + 1-click rescue unlock on Pro $29/mo. */
+                <RiskGatePreview
+                  openCount={openRisk.length}
+                  totalCents={data.stats.revenue_at_risk_cents}
+                  currency={openRisk[0]?.currency ?? "usd"}
+                  onUpgrade={() =>
+                    setUpgrade({
+                      required: "pro",
+                      reason:
+                        "Pro unlocks the live Revenue-at-Risk radar — every at-risk member named and priced, with the 1-click rescue link for each one.",
+                    })
+                  }
                 />
               ) : (
                 <ul className="space-y-2">
@@ -208,6 +245,7 @@ export default function Dashboard({ companyId }: { companyId: string }) {
                       key={r.id}
                       risk={r}
                       playbooksEnabled={plan === "scale"}
+                      companyTitle={data.company.title}
                       onDismiss={(id) => void dismissRisk(id)}
                       onUpgrade={() =>
                         setUpgrade({
@@ -219,12 +257,21 @@ export default function Dashboard({ companyId }: { companyId: string }) {
                   ))}
                 </ul>
               )}
-              {plan !== "pro" && plan !== "scale" ? (
-                <p className="mt-3 rounded-md border border-amber/30 bg-amber/10 p-3 text-sm leading-relaxed text-amber">
-                  You are on Free — the radar above shows a summary only. Pro ($29/mo) unlocks the live
-                  Revenue-at-Risk radar, 3DS recovery links, and Telegram alerts.
-                </p>
-              ) : null}
+            </section>
+
+            {/* [revenue] Embed Studio — snippets, alert destinations, branding. */}
+            <section className="mt-8">
+              <h2 className="mb-3 text-lg font-semibold">Embed &amp; alerts</h2>
+              <EmbedStudio
+                companyId={companyId}
+                slug={data.company.slug}
+                companyTitle={data.company.title}
+                plan={plan}
+                accent={accent}
+                whiteLabel={whiteLabel}
+                onUpgrade={(required, reason) => setUpgrade({ required, reason })}
+                onBrandingSaved={(a, w) => setBrand({ accent: a, white_label: w })}
+              />
             </section>
 
             <section className="mt-8">
@@ -283,8 +330,9 @@ export default function Dashboard({ companyId }: { companyId: string }) {
                     type="button"
                     onClick={() => void createTrack()}
                     disabled={busy}
-                    className="rounded-md bg-emerald px-3 py-2 text-sm font-semibold text-[#09090B] hover:opacity-90 disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald px-3 py-2 text-sm font-semibold text-[#09090B] transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
+                    <Plus size={15} aria-hidden="true" />
                     Create track
                   </button>
                 </div>

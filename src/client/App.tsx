@@ -17,6 +17,9 @@ import EmptyState from "./components/EmptyState";
  */
 export function navigate(path: string) {
   window.history.pushState(null, "", path);
+  // SPA navigation must reset scroll — otherwise the sticky header sits
+  // over the next page's headline (the old "clipped hero" bug).
+  window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 

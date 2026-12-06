@@ -7,7 +7,14 @@
 
 import type { Env } from "./env";
 import { getCompanyById, getCompanyPlan, insertRiskEvent, newId, nowIso, slugify, upsertCompany } from "./db";
-import { sendRiskAlert } from "./alerts";
+import {
+  formatInstallAlert,
+  formatPlanAlert,
+  formatUninstallAlert,
+  sendLifecycleAlert,
+  sendRiskAlert,
+} from "./alerts";
+import { alertsAllowed, getAlertSettings, sendRiskNotifications } from "./notify";
 import type { Plan, RiskEventRow } from "./types";
 
 export const WEBHOOK_REPLAY_WINDOW_SECONDS = 300;
@@ -218,8 +225,22 @@ async function maybeAlert(env: Env, companyId: string, risk: RiskEventRow): Prom
     if (plan !== "pro" && plan !== "scale") return; // alerts are a Pro/Scale feature
     const company = await getCompanyById(env.DB, companyId);
     await sendRiskAlert(env, company?.title ?? companyId, risk);
+    await maybeNotifySeller(env, companyId, risk);
   } catch (err) {
     console.error("[pulsekeep] risk alert failed", err);
+  }
+}
+
+/** Seller-configured Discord/Telegram risk alerts (Pro/Scale only, never throws). */
+async function maybeNotifySeller(env: Env, companyId: string, risk: RiskEventRow): Promise<void> {
+  try {
+    const plan = await getCompanyPlan(env.DB, companyId);
+    if (!alertsAllowed(plan)) return;
+    const settings = await getAlertSettings(env.DB, companyId);
+    const company = await getCompanyById(env.DB, companyId);
+    await sendRiskNotifications(settings, company?.title ?? companyId, risk);
+  } catch (err) {
+    console.error("[pulsekeep] seller risk notification failed", err);
   }
 }
 
@@ -236,9 +257,12 @@ async function createRisk(
     failure_message: string | null;
     source_event_id: string | null;
   },
+  opts: { alert?: boolean } = {},
 ): Promise<RiskEventRow | null> {
   const risk = await insertRiskEvent(env.DB, { id: newId("risk"), ...fields });
-  await maybeAlert(env, fields.company_id, risk);
+  // opts.alert === false lets the caller send the alert itself (payment.failed
+  // alerts unconditionally — see its case below — instead of the Pro/Scale gate).
+  if (opts.alert !== false) await maybeAlert(env, fields.company_id, risk);
   return risk;
 }
 
@@ -255,13 +279,17 @@ export async function processWebhookEvent(env: Env, event: WebhookEvent, webhook
       const account = asRecord(data.account);
       const title = asString(account.title) ?? asString(data.title) ?? accountId;
       await upsertCompany(env.DB, { id: accountId, slug: slugify(title), title }, now);
+      // Operator alert — never throws, never blocks the 2xx.
+      await sendLifecycleAlert(env, formatInstallAlert(title, accountId));
       return;
     }
     case "app_installation.deleted": {
       if (!accountId) return;
+      const company = await getCompanyById(env.DB, accountId);
       await env.DB.prepare("UPDATE companies SET uninstalled_at = ?, updated_at = ? WHERE id = ?")
         .bind(now, now, accountId)
         .run();
+      await sendLifecycleAlert(env, formatUninstallAlert(company?.title ?? accountId, accountId));
       return;
     }
     case "member.created":
@@ -329,6 +357,7 @@ export async function processWebhookEvent(env: Env, event: WebhookEvent, webhook
       // Checkout fulfillment: metadata.plan in pro/scale → entitlement.
       if ((plan === "pro" || plan === "scale") && targetCompany) {
         const planValue = plan as Plan;
+        const prevPlan = await getCompanyPlan(env.DB, targetCompany);
         await env.DB.prepare(
           "INSERT OR REPLACE INTO entitlements (company_id, plan, checkout_configuration_id, receipt_id, current_period_end, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
         )
@@ -344,6 +373,11 @@ export async function processWebhookEvent(env: Env, event: WebhookEvent, webhook
         await env.DB.prepare("UPDATE companies SET plan = ?, updated_at = ? WHERE id = ?")
           .bind(planValue, now, targetCompany)
           .run();
+        const company = await getCompanyById(env.DB, targetCompany);
+        await sendLifecycleAlert(
+          env,
+          formatPlanAlert(company?.title ?? targetCompany, targetCompany, prevPlan, planValue),
+        );
         return;
       }
       // Recovery accounting: a successful payment matching an open risk
@@ -369,17 +403,29 @@ export async function processWebhookEvent(env: Env, event: WebhookEvent, webhook
     }
     case "payment.failed": {
       if (!accountId) return;
-      await createRisk(env, {
-        company_id: accountId,
-        user_id: eventUserId(data),
-        kind: "payment_failed",
-        amount_cents: eventAmountCents(data),
-        currency: asString(data.currency) ?? "usd",
-        recovery_url: asString(data.recovery_url),
-        decline_code: asString(data.decline_code),
-        failure_message: asString(data.failure_message),
-        source_event_id: webhookId,
-      });
+      // Alert unconditionally (all tiers): this is the operator [WHOP] risk
+      // alert, not the Pro/Scale-gated seller alert — so skip createRisk's
+      // internal gated alert and send exactly once here.
+      const risk = await createRisk(
+        env,
+        {
+          company_id: accountId,
+          user_id: eventUserId(data),
+          kind: "payment_failed",
+          amount_cents: eventAmountCents(data),
+          currency: asString(data.currency) ?? "usd",
+          recovery_url: asString(data.recovery_url),
+          decline_code: asString(data.decline_code),
+          failure_message: asString(data.failure_message),
+          source_event_id: webhookId,
+        },
+        { alert: false },
+      );
+      if (risk) {
+        const company = await getCompanyById(env.DB, accountId);
+        await sendRiskAlert(env, company?.title ?? accountId, risk);
+        await maybeNotifySeller(env, accountId, risk);
+      }
       return;
     }
     case "payment.requires_action": {

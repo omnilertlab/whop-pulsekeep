@@ -19,7 +19,7 @@ export interface PublicWin {
 }
 
 export interface PublicWinsBody {
-  company: { slug: string; title: string; white_label: boolean };
+  company: { slug: string; title: string; white_label: boolean; accent: string | null };
   wins: PublicWin[];
   badge: boolean;
 }
@@ -38,7 +38,8 @@ export async function getPublicWins(env: Env, companySlug: string): Promise<Publ
   const wins = await listApprovedWins(env.DB, company.id);
   const whiteLabel = company.white_label === 1;
   return {
-    company: { slug: company.slug, title: company.title, white_label: whiteLabel },
+    // [revenue] accent is the Scale seller's brand colour (null = emerald default).
+    company: { slug: company.slug, title: company.title, white_label: whiteLabel, accent: company.accent ?? null },
     wins: wins.map((w) => ({
       id: w.id,
       member_display: w.member_display,
