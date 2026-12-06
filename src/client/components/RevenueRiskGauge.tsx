@@ -23,30 +23,34 @@ export default function RevenueRiskGauge({
       <div className="relative h-[120px] w-[120px] shrink-0">
         <svg width="120" height="120" viewBox="0 0 120 120" role="img" aria-label={`Recovered ${formatMoney(recoveredCents, currency)} of ${formatMoney(total, currency)} at risk`}>
           <circle cx="60" cy="60" r={R} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="10" />
-          <circle
-            cx="60"
-            cy="60"
-            r={R}
-            fill="none"
-            stroke="#F43F5E"
-            strokeWidth="10"
-            strokeDasharray={`${C * (1 - recoveredShare)} ${C}`}
-            strokeDashoffset={C * 0.25}
-            transform="rotate(90 60 60)"
-            strokeLinecap="round"
-          />
-          <circle
-            cx="60"
-            cy="60"
-            r={R}
-            fill="none"
-            stroke="#10B981"
-            strokeWidth="10"
-            strokeDasharray={`${C * recoveredShare} ${C}`}
-            strokeDashoffset={C * 0.25 - C * (1 - recoveredShare)}
-            transform="rotate(90 60 60)"
-            strokeLinecap="round"
-          />
+          {atRiskCents > 0 ? (
+            <circle
+              cx="60"
+              cy="60"
+              r={R}
+              fill="none"
+              stroke="#F43F5E"
+              strokeWidth="10"
+              strokeDasharray={`${C * (1 - recoveredShare)} ${C}`}
+              strokeDashoffset={C * 0.25}
+              transform="rotate(90 60 60)"
+              strokeLinecap="round"
+            />
+          ) : null}
+          {recoveredCents > 0 ? (
+            <circle
+              cx="60"
+              cy="60"
+              r={R}
+              fill="none"
+              stroke="#10B981"
+              strokeWidth="10"
+              strokeDasharray={`${C * recoveredShare} ${C}`}
+              strokeDashoffset={C * 0.25 - C * (1 - recoveredShare)}
+              transform="rotate(90 60 60)"
+              strokeLinecap="round"
+            />
+          ) : null}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <span className="tnum text-lg font-semibold leading-none text-ink">

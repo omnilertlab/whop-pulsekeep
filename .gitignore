@@ -4,3 +4,4 @@ dist/
 .wrangler/
 tsconfig.tsbuildinfo
 *.log
+.deploy/

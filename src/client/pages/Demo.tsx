@@ -5,6 +5,7 @@ import WinCard from "../components/WinCard";
 import Checklist from "../components/Checklist";
 import RiskRow from "../components/RiskRow";
 import EmptyState from "../components/EmptyState";
+import UpgradeModal from "../components/UpgradeModal";
 import RevenueRiskGauge from "../components/RevenueRiskGauge";
 import { DEMO_COMPANIES, getDemoChecklist, toggleDemoChecklist, type DemoCompany } from "../lib/demo";
 import { formatCount, formatMoney, type RiskEvent, type Win } from "../lib/api";
@@ -35,6 +36,7 @@ export default function Demo() {
   const [winTitle, setWinTitle] = useState("");
   const [winAmount, setWinAmount] = useState("");
   const [winNote, setWinNote] = useState<string | null>(null);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
 
   const company: DemoCompany = useMemo(
     () => DEMO_COMPANIES.find((c) => c.slug === companySlug) ?? DEMO_COMPANIES[0],
@@ -118,7 +120,7 @@ export default function Demo() {
               role="tab"
               aria-selected={view === v.key}
               onClick={() => setView(v.key)}
-              className={`flex-1 rounded-md px-2 py-2 text-sm font-medium ${
+              className={`flex-1 whitespace-nowrap rounded-md px-2 py-2 text-xs font-medium sm:text-sm ${
                 view === v.key ? "bg-canvas text-ink" : "text-muted hover:text-ink"
               }`}
             >
@@ -259,15 +261,13 @@ export default function Demo() {
                       risk={r}
                       playbooksEnabled={company.plan === "scale"}
                       onDismiss={(id) => setRisk((prev) => prev.filter((x) => x.id !== id))}
-                      onUpgrade={() => setView("seller")}
+                      onUpgrade={() => setUpgradeOpen(true)}
                     />
                   ))}
                 </ul>
               )}
-              {company.plan !== "scale" && risk.length > 0 ? (
-                <p className="mt-2 text-xs text-muted">
-                  1-click rescue playbooks are a Scale feature ($69/mo). Demo data only.
-                </p>
+              {risk.length > 0 ? (
+                <p className="mt-2 text-xs text-muted">Demo data only — no real payments or members.</p>
               ) : null}
             </div>
 
@@ -321,6 +321,13 @@ export default function Demo() {
           </section>
         ) : null}
       </main>
+      <UpgradeModal
+        open={upgradeOpen}
+        onClose={() => setUpgradeOpen(false)}
+        currentPlan={company.plan}
+        requiredPlan="scale"
+        reason="1-click rescue playbooks are a Scale feature ($69/mo). This is the demo — upgrades happen in Whop once PulseKeep is installed."
+      />
     </div>
   );
 }

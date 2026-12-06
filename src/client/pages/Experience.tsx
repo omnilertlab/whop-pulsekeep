@@ -25,7 +25,7 @@ function ApiStateMessage({ error, onRetry }: { error: ApiError; onRetry: () => v
   return (
     <EmptyState
       title={title}
-      body={error.message}
+      body={error.status === 503 ? "Contact support at hi@omnilert.tech." : error.message}
       actionLabel={error.status === 401 ? undefined : "Try again"}
       onAction={error.status === 401 ? undefined : onRetry}
     />

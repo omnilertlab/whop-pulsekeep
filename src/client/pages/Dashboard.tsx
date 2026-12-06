@@ -138,7 +138,9 @@ export default function Dashboard({ companyId }: { companyId: string }) {
               body={
                 error?.status === 403
                   ? "This dashboard is for the hub admin. If you are the seller, sign in with your admin Whop account."
-                  : (error?.message ?? "Could not load this dashboard.")
+                  : error?.status === 503
+                    ? "Contact support at hi@omnilert.tech."
+                    : (error?.message ?? "Could not load this dashboard.")
               }
               actionLabel="Try again"
               onAction={() => void load()}
