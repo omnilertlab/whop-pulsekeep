@@ -108,8 +108,19 @@ export default function Experience({ experienceId }: { experienceId: string }) {
     if (!pickedGoal || !data) return;
     setSaving(true);
     try {
-      const res = await api.postGoal(experienceId, pickedGoal);
-      setData({ ...data, goal: res.goal });
+      // Send the picked track preset too — the server stores it on the member
+      // row so the checklist matches the track the member chose.
+      const res = await api.postGoal(experienceId, pickedGoal, pickedPreset);
+      setData({
+        ...data,
+        goal: res.goal,
+        track: {
+          id: `member:${pickedPreset}`,
+          preset: pickedPreset,
+          title: PRESETS[pickedPreset].label,
+          steps: PRESETS[pickedPreset].steps,
+        },
+      });
       setPickerOpen(false);
       setPickerStep(1);
     } catch (e) {

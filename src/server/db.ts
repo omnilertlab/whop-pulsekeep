@@ -181,9 +181,9 @@ export async function ensureMemberProgress(
 ): Promise<MemberProgressRow> {
   await db
     .prepare(
-      "INSERT OR IGNORE INTO member_progress (company_id, user_id, experience_id, goal, checklist_json, activated_at, last_seen_at, is_silent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO member_progress (company_id, user_id, experience_id, goal, preset, checklist_json, activated_at, last_seen_at, is_silent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(companyId, userId, experienceId, null, "{}", null, now, 1, now)
+    .bind(companyId, userId, experienceId, null, null, "{}", null, now, 1, now)
     .run();
   return (await getMemberProgress(db, companyId, userId)) as MemberProgressRow;
 }

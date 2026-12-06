@@ -267,12 +267,15 @@ export const api = {
     };
     return res;
   },
-  /** POST goal returns {ok, goal} — NOT the full experience (verified vs worker.ts). */
-  postGoal: (experienceId: string, goal: string) =>
-    apiFetch<{ ok: boolean; goal: string }>(`/api/experience/${encodeURIComponent(experienceId)}/goal`, {
-      method: "POST",
-      body: JSON.stringify({ goal }),
-    }),
+  /** POST goal returns {ok, goal, preset} — NOT the full experience (verified vs worker.ts). */
+  postGoal: (experienceId: string, goal: string, preset?: string) =>
+    apiFetch<{ ok: boolean; goal: string; preset?: string | null }>(
+      `/api/experience/${encodeURIComponent(experienceId)}/goal`,
+      {
+        method: "POST",
+        body: JSON.stringify(preset ? { goal, preset } : { goal }),
+      },
+    ),
   /** POST checklist returns {ok, checklist, activated_at} — NOT the full experience. */
   postChecklist: (experienceId: string, stepId: string, done: boolean) =>
     apiFetch<{ ok: boolean; checklist: Record<string, string>; activated_at: string | null }>(

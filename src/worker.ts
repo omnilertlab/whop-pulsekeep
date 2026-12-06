@@ -259,16 +259,23 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
 
     const progress = await ensureMemberProgress(c.env.DB, companyId, auth.userId, experienceId);
     const track = await getActiveTrack(c.env.DB, companyId);
-    // No track configured yet → preset default so the member never sees an
-    // empty table (coaching preset is the most generic first-run default).
+    // Track resolution order (6 Dec 2026 fix: the member's goal-picker choice
+    // used to be discarded, so every company with no active track got a
+    // hardcoded "coaching" default even when the member picked Trading):
+    // 1) the seller's configured active track, 2) the member's stored picker
+    // preset, 3) null — the client then falls back to the preset the member
+    // picked in this session, never to a forced default.
+    const memberPreset = (progress.preset ?? null) as PresetKey | null;
     const trackPayload = track
       ? { id: track.id, preset: track.preset, title: track.title, steps_json: track.steps_json }
-      : {
-          id: "default",
-          preset: "coaching",
-          title: PRESETS.coaching.label,
-          steps_json: JSON.stringify(PRESETS.coaching.steps),
-        };
+      : memberPreset && memberPreset in PRESETS
+        ? {
+            id: `member:${memberPreset}`,
+            preset: memberPreset,
+            title: PRESETS[memberPreset].label,
+            steps_json: JSON.stringify(PRESETS[memberPreset].steps),
+          }
+        : null;
     const { results } = await c.env.DB.prepare(
       "SELECT * FROM verified_wins WHERE company_id = ? AND user_id = ? ORDER BY created_at DESC",
     )
@@ -307,13 +314,24 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const body = await readJsonBody(c);
     const goal = typeof body?.goal === "string" ? body.goal.trim() : "";
     if (!goal) return jsonError(400, { error: "invalid_goal" });
+    // The goal picker also sends the member's chosen track preset; persist it
+    // so the checklist matches the track they picked (see GET /api/experience).
+    const presetRaw = typeof body?.preset === "string" ? body.preset : null;
+    if (presetRaw !== null && !(presetRaw in PRESETS)) return jsonError(400, { error: "invalid_preset" });
+    const preset = presetRaw as PresetKey | null;
     await ensureMemberProgress(c.env.DB, resolved.companyId, auth.userId, experienceId);
     await c.env.DB.prepare(
-      "UPDATE member_progress SET goal = ?, last_seen_at = ? WHERE company_id = ? AND user_id = ?",
+      preset === null
+        ? "UPDATE member_progress SET goal = ?, last_seen_at = ? WHERE company_id = ? AND user_id = ?"
+        : "UPDATE member_progress SET goal = ?, preset = ?, last_seen_at = ? WHERE company_id = ? AND user_id = ?",
     )
-      .bind(goal, nowIso(), resolved.companyId, auth.userId)
+      .bind(
+        ...(preset === null
+          ? [goal, nowIso(), resolved.companyId, auth.userId]
+          : [goal, preset, nowIso(), resolved.companyId, auth.userId]),
+      )
       .run();
-    return c.json({ ok: true, goal });
+    return c.json({ ok: true, goal, preset });
   });
 
   app.post("/api/experience/:experienceId/checklist", async (c) => {

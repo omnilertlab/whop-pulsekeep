@@ -41,6 +41,8 @@ export interface MemberProgressRow {
   user_id: string;
   experience_id: string | null;
   goal: string | null;
+  /** Goal-picker track choice ("trading" | "ecommerce" | "coaching"), null if never picked. */
+  preset: string | null;
   checklist_json: string;
   activated_at: string | null;
   last_seen_at: string;
