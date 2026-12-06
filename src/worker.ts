@@ -140,7 +140,7 @@ async function resolveExperienceCompany(
   c: AppContext,
   experienceId: string,
   deps: AppDeps,
-): Promise<{ companyId: string; companyTitle: string | null } | null> {
+): Promise<{ companyId: string; companyTitle: string | null } | { error: string } | null> {
   const exp = await getExperience(c.env.DB, experienceId);
   if (exp) {
     const company = await getCompanyById(c.env.DB, exp.company_id);
@@ -152,7 +152,8 @@ async function resolveExperienceCompany(
     return { companyId, companyTitle: company?.title ?? null };
   }
   const retrieved = await retrieveExperience(c.env, experienceId, deps.fetchFn);
-  if (!retrieved) return null;
+  if (!retrieved.ok) return { error: retrieved.reason };
+  const { companyId: liveCompanyId, companyTitle: liveTitle, companyRoute, name } = retrieved.experience;
   // Cache the mapping for repeat loads. The company row normally comes
   // from the app_installation.created webhook; upsert it here too so the
   // view works even if that webhook has not landed yet (upsertCompany
@@ -160,17 +161,17 @@ async function resolveExperienceCompany(
   await upsertCompany(
     c.env.DB,
     {
-      id: retrieved.companyId,
-      slug: slugify(retrieved.companyRoute ?? retrieved.companyTitle ?? retrieved.companyId),
-      title: retrieved.companyTitle ?? retrieved.companyId,
+      id: liveCompanyId,
+      slug: slugify(companyRoute ?? liveTitle ?? liveCompanyId),
+      title: liveTitle ?? liveCompanyId,
     },
   );
   await upsertExperience(c.env.DB, {
     id: experienceId,
-    company_id: retrieved.companyId,
-    title: retrieved.name,
+    company_id: liveCompanyId,
+    title: name,
   });
-  return { companyId: retrieved.companyId, companyTitle: retrieved.companyTitle };
+  return { companyId: liveCompanyId, companyTitle: liveTitle };
 }
 
 function parseChecklist(json: string): Record<string, string> {
@@ -220,6 +221,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
 
     const resolved = await resolveExperienceCompany(c, experienceId, deps);
     if (!resolved) return jsonError(404, { error: "experience_not_found" });
+    if ("error" in resolved) return jsonError(404, { error: "experience_not_found", message: resolved.error });
     const { companyId, companyTitle } = resolved;
 
     const progress = await ensureMemberProgress(c.env.DB, companyId, auth.userId, experienceId);
@@ -268,6 +270,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
     const resolved = await resolveExperienceCompany(c, experienceId, deps);
     if (!resolved) return jsonError(404, { error: "experience_not_found" });
+    if ("error" in resolved) return jsonError(404, { error: "experience_not_found", message: resolved.error });
     const body = await readJsonBody(c);
     const goal = typeof body?.goal === "string" ? body.goal.trim() : "";
     if (!goal) return jsonError(400, { error: "invalid_goal" });
@@ -289,6 +292,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
     const resolved = await resolveExperienceCompany(c, experienceId, deps);
     if (!resolved) return jsonError(404, { error: "experience_not_found" });
+    if ("error" in resolved) return jsonError(404, { error: "experience_not_found", message: resolved.error });
     const body = await readJsonBody(c);
     const stepId = typeof body?.step_id === "string" ? body.step_id : "";
     const done = body?.done === true;
@@ -322,6 +326,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
     const resolved = await resolveExperienceCompany(c, experienceId, deps);
     if (!resolved) return jsonError(404, { error: "experience_not_found" });
+    if ("error" in resolved) return jsonError(404, { error: "experience_not_found", message: resolved.error });
     const body = await readJsonBody(c);
     const title = typeof body?.title === "string" ? body.title.trim() : "";
     if (!title) return jsonError(400, { error: "invalid_title" });

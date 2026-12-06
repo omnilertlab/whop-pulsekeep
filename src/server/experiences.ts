@@ -10,8 +10,8 @@
 // `id` (biz_...), `title`, `route`.
 //
 // Total function: any failure (no API key, non-OK status, network error,
-// malformed payload) returns null — the caller keeps its 404 behaviour
-// and never fails open or invents a company.
+// malformed payload) returns {ok: false, reason} — the caller keeps its
+// 404 behaviour and never fails open or invents a company.
 
 import { WHOP_API_VERSION_DATE, type Env } from "./env";
 import type { FetchFn } from "./whop";
@@ -24,6 +24,17 @@ export interface RetrievedExperience {
   companyRoute: string | null;
 }
 
+/**
+ * Lookup outcome. On failure `reason` is a safe human-readable message
+ * (HTTP status only, never key material) so the route can surface WHY
+ * resolution failed in its 404 body — the iframe client displays that
+ * message, which is the only observability the live iframe gives us.
+ * Added 6 Dec 2026 while diagnosing a persistent live 404.
+ */
+export type RetrieveResult =
+  | { ok: true; experience: RetrievedExperience }
+  | { ok: false; reason: string };
+
 function asString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
@@ -33,16 +44,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Fetch one experience from Whop. Returns null on any failure — the
- * caller treats that as "cannot resolve", never as a company.
+ * Fetch one experience from Whop. Never throws and never invents a
+ * company: every failure mode returns {ok: false, reason} so the caller
+ * can report the cause instead of a bare 404.
  */
 export async function retrieveExperience(
   env: Env,
   experienceId: string,
   fetcher: FetchFn = fetch,
-): Promise<RetrievedExperience | null> {
-  if (!env.WHOP_API_KEY) return null;
-  if (!experienceId) return null;
+): Promise<RetrieveResult> {
+  if (!env.WHOP_API_KEY) return { ok: false, reason: "Whop API key is not configured." };
+  if (!experienceId) return { ok: false, reason: "No experience id was provided." };
   const base = (env.WHOP_API_BASE || "https://api.whop.com/api/v1").replace(/\/$/, "");
   const url = `${base}/experiences/${encodeURIComponent(experienceId)}`;
   let res: Response;
@@ -55,16 +67,16 @@ export async function retrieveExperience(
       },
     });
   } catch {
-    return null;
+    return { ok: false, reason: "Whop API lookup failed (network error)." };
   }
-  if (!res.ok) return null;
+  if (!res.ok) return { ok: false, reason: `Whop API lookup failed (HTTP ${res.status}).` };
   let data: unknown;
   try {
     data = await res.json();
   } catch {
-    return null;
+    return { ok: false, reason: "Whop API returned an unexpected response." };
   }
-  if (!isRecord(data)) return null;
+  if (!isRecord(data)) return { ok: false, reason: "Whop API returned an unexpected response." };
   const id = asString(data.id) ?? experienceId;
   const name = asString(data.name);
   const company = data.company;
@@ -80,6 +92,6 @@ export async function retrieveExperience(
     companyTitle = asString(company.title);
     companyRoute = asString(company.route);
   }
-  if (!companyId) return null;
-  return { id, name, companyId, companyTitle, companyRoute };
+  if (!companyId) return { ok: false, reason: "Whop API returned an unexpected response." };
+  return { ok: true, experience: { id, name, companyId, companyTitle, companyRoute } };
 }
