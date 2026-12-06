@@ -67,6 +67,41 @@ export interface VerifiedWinRow {
   approved_at: string | null;
 }
 
+/**
+ * Day-0 rows (migration 0004, 6 Dec 2026): Experience-scoped progress and
+ * wins for an unmapped hub, keyed by experience_id with NO company yet.
+ * Same fields as MemberProgressRow / VerifiedWinRow minus company_id.
+ * attachDay0Rows moves them into the company tables when the first member
+ * webhook learns the company.
+ */
+export interface Day0ProgressRow {
+  experience_id: string;
+  user_id: string;
+  goal: string | null;
+  /** Goal-picker track choice ("trading" | "ecommerce" | "coaching"), null if never picked. */
+  preset: string | null;
+  checklist_json: string;
+  activated_at: string | null;
+  last_seen_at: string;
+  is_silent: number;
+  created_at: string;
+}
+
+export interface Day0WinRow {
+  id: string;
+  experience_id: string;
+  user_id: string;
+  member_display: string;
+  title: string;
+  detail: string | null;
+  amount_cents: number | null;
+  currency: string;
+  tenure_days: number;
+  status: WinStatus;
+  created_at: string;
+  approved_at: string | null;
+}
+
 export type RiskKind =
   | "payment_failed"
   | "requires_action"

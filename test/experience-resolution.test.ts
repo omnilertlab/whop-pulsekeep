@@ -200,7 +200,7 @@ describe("experience → company resolution", () => {
     expect(calls).toHaveLength(3);
   });
 
-  it("installations lookup failure is reported in the 404 message", async () => {
+  it("installations lookup failure falls back to Day-0 mode (no 404)", async () => {
     const db = new FakeD1();
     const calls: FetchCall[] = [];
     const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -221,65 +221,58 @@ describe("experience → company resolution", () => {
     const res = await app.request("http://localhost/api/experience/exp_unknown", {
       headers: { "x-whop-user-token": "token-member" },
     }, makeEnv(db));
-    expect(res.status).toBe(404);
-    const body = (await res.json()) as { error: string; message?: string };
-    expect(body.error).toBe("experience_not_found");
-    expect(body.message).toBe(
-      "Whop API lookup failed (HTTP 404). Whop installations lookup failed (HTTP 403). (experience: exp_unknown)",
-    );
+    // Day-0 (6 Dec 2026): an unresolvable experience renders the full
+    // member view Experience-scoped instead of 404ing — checkAccess passed,
+    // so the member can start immediately.
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { day0: boolean; company_id: string | null; goal: string | null };
+    expect(body).toMatchObject({ day0: true, company_id: null, goal: null });
     expect(calls).toHaveLength(2);
   });
 
-  it("unknown experience stays 404 and writes nothing", async () => {
+  it("unknown experience renders Day-0 and writes nothing to experiences/companies", async () => {
     const db = new FakeD1();
     const calls: FetchCall[] = [];
     const app = createApp(makeDeps(makeWhopFetch(calls)));
     const res = await app.request("http://localhost/api/experience/exp_unknown", {
       headers: { "x-whop-user-token": "token-member" },
     }, makeEnv(db));
-    expect(res.status).toBe(404);
-    const body = (await res.json()) as { error: string; message?: string };
-    expect(body.error).toBe("experience_not_found");
-    expect(body.message).toBe("Whop API lookup failed (HTTP 404). (experience: exp_unknown)");
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { day0: boolean }).day0).toBe(true);
     // single-get 404 + installations + account-scoped list (finds nothing)
     expect(calls).toHaveLength(3);
     expect(db.rows("experiences")).toHaveLength(0);
     expect(db.rows("companies")).toHaveLength(0);
+    // The GET ensures the Day-0 member row (so the picker/checklist work).
+    expect(db.rows("day0_progress")).toHaveLength(1);
+    expect(db.rows("day0_progress")[0]).toMatchObject({ experience_id: "exp_unknown", user_id: "member_1" });
   });
 
-  it("network failure and malformed payload stay 404 and write nothing", async () => {
+  it("network failure and malformed payload fall back to Day-0 and write nothing", async () => {
     const db = new FakeD1();
     const calls: FetchCall[] = [];
     const app = createApp(makeDeps(makeWhopFetch(calls)));
     const env = makeEnv(db);
-    const expected: Record<string, string> = {
-      exp_boom: "Whop API lookup failed (network error). (experience: exp_boom)",
-      exp_malformed: "Whop API returned an unexpected response. (experience: exp_malformed)",
-    };
     for (const id of ["exp_boom", "exp_malformed"]) {
       const res = await app.request(`http://localhost/api/experience/${id}`, {
         headers: { "x-whop-user-token": "token-member" },
       }, env);
-      expect(res.status).toBe(404);
-      const body = (await res.json()) as { error: string; message?: string };
-      expect(body.error).toBe("experience_not_found");
-      expect(body.message).toBe(expected[id]);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { day0: boolean }).day0).toBe(true);
     }
     expect(db.rows("experiences")).toHaveLength(0);
     expect(db.rows("companies")).toHaveLength(0);
   });
 
-  it("missing WHOP_API_KEY skips the lookup and stays 404", async () => {
+  it("missing WHOP_API_KEY skips the lookup and falls back to Day-0", async () => {
     const db = new FakeD1();
     const calls: FetchCall[] = [];
     const app = createApp(makeDeps(makeWhopFetch(calls)));
     const res = await app.request("http://localhost/api/experience/exp_live", {
       headers: { "x-whop-user-token": "token-member" },
     }, makeEnv(db, { WHOP_API_KEY: undefined }));
-    expect(res.status).toBe(404);
-    const body = (await res.json()) as { error: string; message?: string };
-    expect(body.error).toBe("experience_not_found");
-    expect(body.message).toBe("Whop API key is not configured. (experience: exp_live)");
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { day0: boolean }).day0).toBe(true);
     expect(calls).toHaveLength(0);
   });
 

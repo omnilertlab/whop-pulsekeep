@@ -1,16 +1,19 @@
 // D1 helpers for PulseKeep. All SQL is kept deliberately simple
-// (INSERT OR REPLACE / OR IGNORE, SELECT ... WHERE, UPDATE ... WHERE)
-// so test/fake-d1.ts can execute it exactly.
+// (INSERT OR REPLACE / OR IGNORE, SELECT ... WHERE, UPDATE ... WHERE,
+// DELETE ... WHERE) so test/fake-d1.ts can execute it exactly.
 
 import type { Env } from "./env";
 import type {
   CompanyRow,
+  Day0ProgressRow,
+  Day0WinRow,
   ExperienceRow,
   MemberProgressRow,
   Plan,
   RiskEventRow,
   TrackRow,
   VerifiedWinRow,
+  WinStatus,
 } from "./types";
 
 export function nowIso(): string {
@@ -111,12 +114,18 @@ export async function upsertExperience(
       .prepare("UPDATE experiences SET company_id = ?, title = ? WHERE id = ?")
       .bind(experience.company_id, experience.title ?? existing.title, experience.id)
       .run();
-    return (await getExperience(db, experience.id)) as ExperienceRow;
+  } else {
+    await db
+      .prepare("INSERT INTO experiences (id, company_id, title, created_at) VALUES (?, ?, ?, ?)")
+      .bind(experience.id, experience.company_id, experience.title, now)
+      .run();
   }
-  await db
-    .prepare("INSERT INTO experiences (id, company_id, title, created_at) VALUES (?, ?, ?, ?)")
-    .bind(experience.id, experience.company_id, experience.title, now)
-    .run();
+  // Day-0 backfill (6 Dec 2026): the hub may have run unmapped before its
+  // first member joined, with progress/wins in the day0_* tables. Learning
+  // the company here (webhook, dashboard sync, or API resolver) is the
+  // moment to attach those rows — centralised here so no path can forget
+  // it. attachDay0Rows never throws and is a no-op when nothing is waiting.
+  await attachDay0Rows(db, experience.id, experience.company_id);
   return (await getExperience(db, experience.id)) as ExperienceRow;
 }
 
@@ -186,6 +195,221 @@ export async function ensureMemberProgress(
     .bind(companyId, userId, experienceId, null, null, "{}", null, now, 1, now)
     .run();
   return (await getMemberProgress(db, companyId, userId)) as MemberProgressRow;
+}
+
+// ---- Day-0 (Experience-scoped, no company yet) ---------------------------
+// Migration 0004 (6 Dec 2026): an unmapped hub runs in Day-0 mode — the
+// goal picker, checklist and "Log a win" all work immediately, persisted
+// in day0_progress / day0_wins keyed by experience_id. attachDay0Rows
+// moves them into the company tables when the first member webhook learns
+// the company, so nothing is lost.
+
+export async function getDay0Progress(
+  db: D1Database,
+  experienceId: string,
+  userId: string,
+): Promise<Day0ProgressRow | null> {
+  return (await db
+    .prepare("SELECT * FROM day0_progress WHERE experience_id = ? AND user_id = ?")
+    .bind(experienceId, userId)
+    .first()) as Day0ProgressRow | null;
+}
+
+/** Insert the Day-0 member row if absent; never overwrites existing progress. */
+export async function ensureDay0Progress(
+  db: D1Database,
+  experienceId: string,
+  userId: string,
+  now = nowIso(),
+): Promise<Day0ProgressRow> {
+  await db
+    .prepare(
+      "INSERT OR IGNORE INTO day0_progress (experience_id, user_id, goal, preset, checklist_json, activated_at, last_seen_at, is_silent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(experienceId, userId, null, null, "{}", null, now, 1, now)
+    .run();
+  return (await getDay0Progress(db, experienceId, userId)) as Day0ProgressRow;
+}
+
+/** This member's Day-0 wins for one experience (newest first, never rejected). */
+export async function getDay0Wins(
+  db: D1Database,
+  experienceId: string,
+  userId: string,
+): Promise<Day0WinRow[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM day0_wins WHERE experience_id = ? AND user_id = ? ORDER BY created_at DESC")
+    .bind(experienceId, userId)
+    .all();
+  return (results as unknown as Day0WinRow[]).filter((w) => w.status !== "rejected");
+}
+
+export async function insertDay0Win(
+  db: D1Database,
+  win: {
+    id: string;
+    experience_id: string;
+    user_id: string;
+    member_display: string;
+    title: string;
+    detail: string | null;
+    amount_cents: number | null;
+    currency: string;
+    tenure_days: number;
+    status: WinStatus;
+  },
+  now = nowIso(),
+): Promise<Day0WinRow> {
+  await db
+    .prepare(
+      "INSERT INTO day0_wins (id, experience_id, user_id, member_display, title, detail, amount_cents, currency, tenure_days, status, created_at, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(
+      win.id,
+      win.experience_id,
+      win.user_id,
+      win.member_display,
+      win.title,
+      win.detail,
+      win.amount_cents,
+      win.currency,
+      win.tenure_days,
+      win.status,
+      now,
+      null,
+    )
+    .run();
+  return (await db
+    .prepare("SELECT * FROM day0_wins WHERE id = ?")
+    .bind(win.id)
+    .first()) as Day0WinRow;
+}
+
+/** Parse a checklist JSON blob defensively (invalid JSON → empty). */
+function safeChecklist(json: string | null | undefined): Record<string, string> {
+  if (!json) return {};
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, string>;
+    }
+  } catch {
+    // Fall through to empty.
+  }
+  return {};
+}
+
+export interface AttachDay0Result {
+  progressMoved: number;
+  winsMoved: number;
+}
+
+/**
+ * Attach every Day-0 row for one experience to its company (called when a
+ * member webhook first carries both experience_id and company_id). Moves
+ * progress into member_progress and wins into verified_wins, then deletes
+ * the Day-0 rows. If the user already has a company progress row, the
+ * checklists are UNIONED (nothing completed is lost), the goal/preset keep
+ * the company row's values when set, and activated_at keeps the earliest.
+ * Returns how many rows moved. Never throws — the caller must not fail a
+ * webhook 2xx over a backfill.
+ */
+export async function attachDay0Rows(
+  db: D1Database,
+  experienceId: string,
+  companyId: string,
+): Promise<AttachDay0Result> {
+  const moved: AttachDay0Result = { progressMoved: 0, winsMoved: 0 };
+  try {
+    // Progress: one row per (experience, user).
+    const { results: day0Rows } = await db
+      .prepare("SELECT * FROM day0_progress WHERE experience_id = ?")
+      .bind(experienceId)
+      .all();
+    for (const day0 of day0Rows as unknown as Day0ProgressRow[]) {
+      const existing = await getMemberProgress(db, companyId, day0.user_id);
+      if (!existing) {
+        await db
+          .prepare(
+            "INSERT INTO member_progress (company_id, user_id, experience_id, goal, preset, checklist_json, activated_at, last_seen_at, is_silent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          )
+          .bind(
+            companyId,
+            day0.user_id,
+            experienceId,
+            day0.goal,
+            day0.preset,
+            day0.checklist_json,
+            day0.activated_at,
+            day0.last_seen_at,
+            day0.is_silent,
+            day0.created_at,
+          )
+          .run();
+      } else {
+        const merged = { ...safeChecklist(existing.checklist_json), ...safeChecklist(day0.checklist_json) };
+        const activatedAt =
+          existing.activated_at && day0.activated_at
+            ? existing.activated_at < day0.activated_at
+              ? existing.activated_at
+              : day0.activated_at
+            : existing.activated_at ?? day0.activated_at;
+        await db
+          .prepare(
+            "UPDATE member_progress SET goal = ?, preset = ?, checklist_json = ?, activated_at = ?, is_silent = ?, last_seen_at = ? WHERE company_id = ? AND user_id = ?",
+          )
+          .bind(
+            existing.goal ?? day0.goal,
+            existing.preset ?? day0.preset,
+            JSON.stringify(merged),
+            activatedAt,
+            existing.is_silent === 0 || day0.is_silent === 0 ? 0 : 1,
+            nowIso(),
+            companyId,
+            day0.user_id,
+          )
+          .run();
+      }
+      moved.progressMoved += 1;
+    }
+    if (day0Rows.length > 0) {
+      await db.prepare("DELETE FROM day0_progress WHERE experience_id = ?").bind(experienceId).run();
+    }
+
+    // Wins: unique ids, so INSERT OR IGNORE is safe and idempotent.
+    const { results: day0Wins } = await db
+      .prepare("SELECT * FROM day0_wins WHERE experience_id = ?")
+      .bind(experienceId)
+      .all();
+    for (const w of day0Wins as unknown as Day0WinRow[]) {
+      const inserted = await db
+        .prepare(
+          "INSERT OR IGNORE INTO verified_wins (id, company_id, user_id, member_display, title, detail, amount_cents, currency, tenure_days, status, created_at, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(
+          w.id,
+          companyId,
+          w.user_id,
+          w.member_display,
+          w.title,
+          w.detail,
+          w.amount_cents,
+          w.currency,
+          w.tenure_days,
+          w.status,
+          w.created_at,
+          w.approved_at,
+        )
+        .run();
+      moved.winsMoved += inserted.meta?.changes ?? 0;
+    }
+    if (day0Wins.length > 0) {
+      await db.prepare("DELETE FROM day0_wins WHERE experience_id = ?").bind(experienceId).run();
+    }
+    return moved;
+  } catch {
+    return moved;
+  }
 }
 
 export async function listPendingWins(db: D1Database, companyId: string): Promise<VerifiedWinRow[]> {

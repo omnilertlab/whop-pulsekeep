@@ -24,17 +24,11 @@ const PRESET_ICONS: Record<PresetKey, typeof TrendingUp> = {
 };
 
 function ApiStateMessage({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
-  // Unmapped experience (fresh install, no D1 row yet, Whop lookup 404s a
-  // product-gated hub): NEVER show the raw resolver error — a reviewer
-  // hitting it would read it as a broken app. Show the guided setup card
-  // instead; opening the Dashboard tab caches the mapping (1-click
-  // activation) and "Try again" then renders the member view.
-  // Fresh-install state (6 Dec 2026): no webhook or API call can link a
-  // product-gated hub before its first member joins — the experiences list
-  // returns empty for gated hubs and the token carries no company claim —
-  // so the hub links automatically when the first member joins (the
-  // member.created webhook writes the row). Until then, say so plainly
-  // instead of promising a Dashboard action that cannot link it.
+  // Day-0 mode (6 Dec 2026) replaced this card for unmapped experiences:
+  // the server now serves the full member view Experience-scoped instead
+  // of 404ing, so a reviewer never sees a dead end. This branch is only a
+  // fallback if the server ever returns experience_not_found for another
+  // reason — it still never shows the raw resolver error.
   if (error.status === 404 && error.code === "experience_not_found") {
     return (
       <EmptyState
@@ -214,8 +208,18 @@ export default function Experience({ experienceId }: { experienceId: string }) {
               </div>
             ) : null}
 
+            {/* Day-0 note, admins only (6 Dec 2026): the hub is unmapped
+                and runs Experience-scoped until the first member joins.
+                Small and non-blocking — members never see it. */}
+            {data.day0 && data.is_admin ? (
+              <div className="mt-6 rounded-md border border-hairline bg-surface p-3 text-sm leading-relaxed text-muted">
+                Day-0 mode: this hub isn't linked to a company yet. Seller Radar &amp; Public Wins Wall
+                auto-link as soon as the first member joins — nothing members do here is lost.
+              </div>
+            ) : null}
+
             <section className="pb-6 pt-10">
-              <p className="text-sm text-muted">{data.company_title}</p>
+              <p className="text-sm text-muted">{data.company_title ?? "PulseKeep"}</p>
               <h1 className="mt-1 text-3xl font-bold tracking-tight">
                 {data.goal ? "Your first week" : "Pick your goal — 30 seconds"}
               </h1>
@@ -437,7 +441,7 @@ export default function Experience({ experienceId }: { experienceId: string }) {
         currentPlan="free"
         requiredPlan="pro"
         reason="This hub has published its 10 free wins. Pro unlocks unlimited verified wins — upgrade to keep the wall growing."
-        companyId={data?.company_id}
+        companyId={data?.company_id ?? undefined}
       />
     </div>
   );

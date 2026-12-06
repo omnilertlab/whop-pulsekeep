@@ -15,12 +15,15 @@ import {
 } from "./server/whop";
 import {
   daysSince,
+  ensureDay0Progress,
   ensureMemberProgress,
   getActiveTrack,
   getCompanyById,
   getCompanyPlan,
+  getDay0Wins,
   getExperience,
   getMemberProgress,
+  insertDay0Win,
   listOpenRisk,
   listOpenRiskForMember,
   listPendingWins,
@@ -56,7 +59,7 @@ import {
   createCheckoutConfiguration,
 } from "./server/checkout";
 import type { Env } from "./server/env";
-import type { RiskEventRow, VerifiedWinRow } from "./server/types";
+import type { CompanyRow, RiskEventRow, TrackRow, VerifiedWinRow } from "./server/types";
 
 // NOTE: keep this a module-private const — named exports from the worker
 // entrypoint are interpreted by workerd as service bindings/handlers, and a
@@ -209,6 +212,29 @@ async function resolveExperienceCompany(
   return { error: `${retrieved.reason}${fallbackNote} (experience: ${experienceId})` };
 }
 
+// Day-0 scope (6 Dec 2026): an experience whose company cannot be resolved
+// (no D1 row, no ?company_id=, Whop lookup fails — the normal state for a
+// product-gated hub before its first member joins) does NOT 404. Once
+// checkAccess has passed, it runs in Experience-scoped Day-0 mode: the
+// goal picker, checklist and "Log a win" all work immediately, persisted
+// in the day0_* tables keyed by experience_id with no company yet. When
+// the first member webhook later learns the company, attachDay0Rows moves
+// those rows into the company tables. The static setup card is therefore
+// only a fallback for a route that fails before checkAccess.
+type ExperienceScope =
+  | { kind: "company"; companyId: string; companyTitle: string | null }
+  | { kind: "day0" };
+
+async function resolveExperienceScope(
+  c: AppContext,
+  experienceId: string,
+  deps: AppDeps,
+): Promise<ExperienceScope> {
+  const resolved = await resolveExperienceCompany(c, experienceId, deps);
+  if (!resolved || "error" in resolved) return { kind: "day0" };
+  return { kind: "company", companyId: resolved.companyId, companyTitle: resolved.companyTitle };
+}
+
 function parseChecklist(json: string): Record<string, string> {
   try {
     const parsed: unknown = JSON.parse(json);
@@ -254,19 +280,56 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     if (access instanceof Response) return access;
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
 
-    const resolved = await resolveExperienceCompany(c, experienceId, deps);
-    if (!resolved) return jsonError(404, { error: "experience_not_found" });
-    if ("error" in resolved) return jsonError(404, { error: "experience_not_found", message: resolved.error });
-    const { companyId, companyTitle } = resolved;
-
-    const progress = await ensureMemberProgress(c.env.DB, companyId, auth.userId, experienceId);
-    const track = await getActiveTrack(c.env.DB, companyId);
+    // Day-0 (6 Dec 2026): an unresolvable experience runs in Experience-
+    // scoped Day-0 mode instead of 404ing — checkAccess already passed,
+    // so the member gets the full goal picker, checklist and "Log a win",
+    // persisted by experience_id with no company yet. The company fields
+    // are null and day0/is_admin flag it for the client (admin-only note).
+    const scope = await resolveExperienceScope(c, experienceId, deps);
+    const isAdmin = access.access_level === "admin";
+    let companyId: string | null;
+    let companyTitle: string | null;
+    let progress: { goal: string | null; preset: string | null; checklist_json: string };
+    let track: TrackRow | null;
+    let winsMine: VerifiedWinRow[];
+    let risk: RiskEventRow[];
+    let company: CompanyRow | null;
+    if (scope.kind === "company") {
+      companyId = scope.companyId;
+      companyTitle = scope.companyTitle;
+      progress = await ensureMemberProgress(c.env.DB, companyId, auth.userId, experienceId);
+      track = await getActiveTrack(c.env.DB, companyId);
+      const { results } = await c.env.DB.prepare(
+        "SELECT * FROM verified_wins WHERE company_id = ? AND user_id = ? ORDER BY created_at DESC",
+      )
+        .bind(companyId, auth.userId)
+        .all();
+      winsMine = (results as unknown as VerifiedWinRow[]).filter((w) => w.status !== "rejected");
+      // Member's own open payment-recovery rows (private 1-click recovery banner).
+      risk = await listOpenRiskForMember(c.env.DB, companyId, auth.userId);
+      // [revenue] White-label + accent drive proof-card export (Scale hides the footer).
+      company = await getCompanyById(c.env.DB, companyId);
+    } else {
+      companyId = null;
+      companyTitle = null;
+      progress = await ensureDay0Progress(c.env.DB, experienceId, auth.userId);
+      track = null;
+      // Day-0 wins share the verified_wins shape (minus company_id); the
+      // client renders them the same way (pending until the seller approves
+      // them after the hub links).
+      winsMine = (await getDay0Wins(c.env.DB, experienceId, auth.userId)) as unknown as VerifiedWinRow[];
+      risk = [];
+      company = null;
+    }
     // Track resolution order (6 Dec 2026 fix: the member's goal-picker choice
     // used to be discarded, so every company with no active track got a
     // hardcoded "coaching" default even when the member picked Trading):
     // 1) the seller's configured active track, 2) the member's stored picker
     // preset, 3) null — the client then falls back to the preset the member
-    // picked in this session, never to a forced default.
+    // picked in this session, never to a forced default. In Day-0 mode the
+    // seller track is always null, so the member's preset (or the session
+    // preset) drives the checklist — the default Trading / E-Commerce /
+    // Coaching presets.
     const memberPreset = (progress.preset ?? null) as PresetKey | null;
     const trackPayload = track
       ? { id: track.id, preset: track.preset, title: track.title, steps_json: track.steps_json }
@@ -278,21 +341,13 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
             steps_json: JSON.stringify(PRESETS[memberPreset].steps),
           }
         : null;
-    const { results } = await c.env.DB.prepare(
-      "SELECT * FROM verified_wins WHERE company_id = ? AND user_id = ? ORDER BY created_at DESC",
-    )
-      .bind(companyId, auth.userId)
-      .all();
-    const winsMine = (results as unknown as VerifiedWinRow[]).filter((w) => w.status !== "rejected");
-    // Member's own open payment-recovery rows (private 1-click recovery banner).
-    const risk = await listOpenRiskForMember(c.env.DB, companyId, auth.userId);
-    // [revenue] White-label + accent drive proof-card export (Scale hides the footer).
-    const company = await getCompanyById(c.env.DB, companyId);
 
     return c.json({
       experience_id: experienceId,
       company_id: companyId,
       company_title: companyTitle,
+      day0: scope.kind === "day0",
+      is_admin: isAdmin,
       white_label: company?.white_label === 1,
       accent: company?.accent ?? null,
       goal: progress.goal,
@@ -310,9 +365,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const access = await runCheckAccess(c, deps, auth.userId, experienceId);
     if (access instanceof Response) return access;
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
-    const resolved = await resolveExperienceCompany(c, experienceId, deps);
-    if (!resolved) return jsonError(404, { error: "experience_not_found" });
-    if ("error" in resolved) return jsonError(404, { error: "experience_not_found", message: resolved.error });
+    const scope = await resolveExperienceScope(c, experienceId, deps);
     const body = await readJsonBody(c);
     const goal = typeof body?.goal === "string" ? body.goal.trim() : "";
     if (!goal) return jsonError(400, { error: "invalid_goal" });
@@ -321,7 +374,22 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const presetRaw = typeof body?.preset === "string" ? body.preset : null;
     if (presetRaw !== null && !(presetRaw in PRESETS)) return jsonError(400, { error: "invalid_preset" });
     const preset = presetRaw as PresetKey | null;
-    await ensureMemberProgress(c.env.DB, resolved.companyId, auth.userId, experienceId);
+    if (scope.kind === "day0") {
+      await ensureDay0Progress(c.env.DB, experienceId, auth.userId);
+      await c.env.DB.prepare(
+        preset === null
+          ? "UPDATE day0_progress SET goal = ?, last_seen_at = ? WHERE experience_id = ? AND user_id = ?"
+          : "UPDATE day0_progress SET goal = ?, preset = ?, last_seen_at = ? WHERE experience_id = ? AND user_id = ?",
+      )
+        .bind(
+          ...(preset === null
+            ? [goal, nowIso(), experienceId, auth.userId]
+            : [goal, preset, nowIso(), experienceId, auth.userId]),
+        )
+        .run();
+      return c.json({ ok: true, goal, preset });
+    }
+    await ensureMemberProgress(c.env.DB, scope.companyId, auth.userId, experienceId);
     await c.env.DB.prepare(
       preset === null
         ? "UPDATE member_progress SET goal = ?, last_seen_at = ? WHERE company_id = ? AND user_id = ?"
@@ -329,8 +397,8 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     )
       .bind(
         ...(preset === null
-          ? [goal, nowIso(), resolved.companyId, auth.userId]
-          : [goal, preset, nowIso(), resolved.companyId, auth.userId]),
+          ? [goal, nowIso(), scope.companyId, auth.userId]
+          : [goal, preset, nowIso(), scope.companyId, auth.userId]),
       )
       .run();
     return c.json({ ok: true, goal, preset });
@@ -343,15 +411,32 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const access = await runCheckAccess(c, deps, auth.userId, experienceId);
     if (access instanceof Response) return access;
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
-    const resolved = await resolveExperienceCompany(c, experienceId, deps);
-    if (!resolved) return jsonError(404, { error: "experience_not_found" });
-    if ("error" in resolved) return jsonError(404, { error: "experience_not_found", message: resolved.error });
+    const scope = await resolveExperienceScope(c, experienceId, deps);
     const body = await readJsonBody(c);
     const stepId = typeof body?.step_id === "string" ? body.step_id : "";
     const done = body?.done === true;
     if (!stepId) return jsonError(400, { error: "invalid_step" });
 
-    const progress = await ensureMemberProgress(c.env.DB, resolved.companyId, auth.userId, experienceId);
+    if (scope.kind === "day0") {
+      const day0 = await ensureDay0Progress(c.env.DB, experienceId, auth.userId);
+      const checklist = parseChecklist(day0.checklist_json);
+      const now = nowIso();
+      if (done) {
+        checklist[stepId] = now;
+      } else {
+        delete checklist[stepId];
+      }
+      // First completion activates the member (silent → activated).
+      const activatedAt = day0.activated_at ?? (done ? now : null);
+      const isSilent = day0.activated_at ? day0.is_silent : done ? 0 : day0.is_silent;
+      await c.env.DB.prepare(
+        "UPDATE day0_progress SET checklist_json = ?, activated_at = ?, is_silent = ?, last_seen_at = ? WHERE experience_id = ? AND user_id = ?",
+      )
+        .bind(JSON.stringify(checklist), activatedAt, isSilent, now, experienceId, auth.userId)
+        .run();
+      return c.json({ ok: true, checklist, activated_at: activatedAt });
+    }
+    const progress = await ensureMemberProgress(c.env.DB, scope.companyId, auth.userId, experienceId);
     const checklist = parseChecklist(progress.checklist_json);
     const now = nowIso();
     if (done) {
@@ -365,7 +450,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     await c.env.DB.prepare(
       "UPDATE member_progress SET checklist_json = ?, activated_at = ?, is_silent = ?, last_seen_at = ? WHERE company_id = ? AND user_id = ?",
     )
-      .bind(JSON.stringify(checklist), activatedAt, isSilent, now, resolved.companyId, auth.userId)
+      .bind(JSON.stringify(checklist), activatedAt, isSilent, now, scope.companyId, auth.userId)
       .run();
     return c.json({ ok: true, checklist, activated_at: activatedAt });
   });
@@ -377,9 +462,7 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
     const access = await runCheckAccess(c, deps, auth.userId, experienceId);
     if (access instanceof Response) return access;
     if (!isExperienceAllowed(access)) return jsonError(403, { error: "forbidden" });
-    const resolved = await resolveExperienceCompany(c, experienceId, deps);
-    if (!resolved) return jsonError(404, { error: "experience_not_found" });
-    if ("error" in resolved) return jsonError(404, { error: "experience_not_found", message: resolved.error });
+    const scope = await resolveExperienceScope(c, experienceId, deps);
     const body = await readJsonBody(c);
     const title = typeof body?.title === "string" ? body.title.trim() : "";
     if (!title) return jsonError(400, { error: "invalid_title" });
@@ -392,20 +475,43 @@ export function createApp(deps: AppDeps = {}): Hono<{ Bindings: Env }> {
       typeof body?.member_display === "string" && body.member_display.trim()
         ? body.member_display.trim()
         : auth.userId;
+    const winId = newId("win");
+    const now = nowIso();
+
+    if (scope.kind === "day0") {
+      // Day-0 wins are pending in the experience-scoped table; there is no
+      // company/plan yet, so the Free 10-published-wins tier check cannot
+      // run here. It is enforced on the company path (submit) and the wins
+      // are approved by the seller only after the hub links — an
+      // unattached pending win can never appear on a public wall.
+      const day0 = await ensureDay0Progress(c.env.DB, experienceId, auth.userId);
+      const tenureDays = daysSince(day0.created_at);
+      await insertDay0Win(c.env.DB, {
+        id: winId,
+        experience_id: experienceId,
+        user_id: auth.userId,
+        member_display: memberDisplay,
+        title,
+        detail,
+        amount_cents: amountCents,
+        currency: "usd",
+        tenure_days: tenureDays,
+        status: "pending",
+      }, now);
+      return c.json({ ok: true, id: winId, status: "pending", tenure_days: tenureDays }, 201);
+    }
 
     // Free tier: max 10 published wins — 11th submit → 402, never 403.
-    const { plan, publishedWins } = await getTierUsage(c.env.DB, resolved.companyId);
+    const { plan, publishedWins } = await getTierUsage(c.env.DB, scope.companyId);
     if (!canPublishWin(plan, publishedWins)) {
       return jsonError(402, { error: "tier_limit", upgrade: "pro" });
     }
-    const progress = await getMemberProgress(c.env.DB, resolved.companyId, auth.userId);
+    const progress = await getMemberProgress(c.env.DB, scope.companyId, auth.userId);
     const tenureDays = daysSince(progress?.created_at);
-    const winId = newId("win");
-    const now = nowIso();
     await c.env.DB.prepare(
       "INSERT INTO verified_wins (id, company_id, user_id, member_display, title, detail, amount_cents, currency, tenure_days, status, created_at, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-      .bind(winId, resolved.companyId, auth.userId, memberDisplay, title, detail, amountCents, "usd", tenureDays, "pending", now, null)
+      .bind(winId, scope.companyId, auth.userId, memberDisplay, title, detail, amountCents, "usd", tenureDays, "pending", now, null)
       .run();
     return c.json({ ok: true, id: winId, status: "pending", tenure_days: tenureDays }, 201);
   });

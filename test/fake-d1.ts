@@ -1,9 +1,9 @@
 // Minimal in-memory D1Database-compatible fake for Vitest (node env).
 // Implements prepare(sql).bind(...).run()/.all()/.first() for the exact SQL
 // the server issues: INSERT [OR REPLACE|OR IGNORE], SELECT ... WHERE ...
-// [ORDER BY ...] [LIMIT n], UPDATE ... SET ... WHERE ... . No network,
-// no wrangler, no real D1. Tracks read/write counts so tests can assert
-// zero-write behaviour (e.g. public embeds).
+// [ORDER BY ...] [LIMIT n], UPDATE ... SET ... WHERE ... , DELETE ... WHERE ...
+// . No network, no wrangler, no real D1. Tracks read/write counts so tests
+// can assert zero-write behaviour (e.g. public embeds).
 
 export type Row = Record<string, unknown>;
 
@@ -17,6 +17,9 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   webhook_receipts: ["webhook_id"],
   entitlements: ["company_id"],
   alert_settings: ["company_id"],
+  // Day-0 (6 Dec 2026): experience-scoped rows with no company yet.
+  day0_progress: ["experience_id", "user_id"],
+  day0_wins: ["id"],
 };
 
 const TABLES = Object.keys(PRIMARY_KEYS);
@@ -159,6 +162,26 @@ class FakeStatement {
         });
         changes += 1;
       }
+      this.db.writeCount += changes;
+      return { success: true, meta: { changes } };
+    }
+
+    // DELETE FROM <table> [WHERE ...] — used by the Day-0 backfill, which
+    // moves rows out of the day0_* tables once their company is known.
+    const del = /^DELETE FROM (\w+)(?: WHERE (.+))?$/i.exec(sql);
+    if (del) {
+      const table = del[1] as string;
+      const wherePart = del[2] as string | undefined;
+      const before = (this.db.tables[table] as Row[]).length;
+      if (!wherePart) {
+        this.db.tables[table] = [];
+      } else {
+        const conditions = parseConditions(wherePart);
+        this.db.tables[table] = (this.db.tables[table] as Row[]).filter(
+          (row) => !rowMatches(row, conditions, this.params),
+        );
+      }
+      const changes = before - (this.db.tables[table] as Row[]).length;
       this.db.writeCount += changes;
       return { success: true, meta: { changes } };
     }

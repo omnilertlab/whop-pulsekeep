@@ -100,8 +100,15 @@ export function parseTrack(raw: {
 
 export interface ExperienceResponse {
   experience_id: string;
-  company_id: string;
-  company_title: string;
+  /** Null in Day-0 mode (6 Dec 2026): the hub is unmapped, no company yet. */
+  company_id: string | null;
+  company_title: string | null;
+  /** Day-0 mode: the hub runs Experience-scoped (no company) until the
+   * first member joins and the member webhook attaches it. */
+  day0?: boolean;
+  /** True when the viewer's checkAccess access_level is "admin" — the
+   * client shows the admin-only Day-0 note only then. */
+  is_admin?: boolean;
   /** [revenue] Scale white-label + accent for proof-card export. */
   white_label?: boolean;
   accent?: string | null;

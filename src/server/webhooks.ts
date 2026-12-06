@@ -286,6 +286,9 @@ export async function processWebhookEvent(env: Env, event: WebhookEvent, webhook
   // per-type handlers below keep their own row writes.
   const experienceId = asString(data.experience_id);
   if (accountId && experienceId) {
+    // upsertExperience also attaches any Day-0 rows for this experience to
+    // the company (6 Dec 2026) — the hub may have run unmapped before its
+    // first member joined, and nothing the member did may be lost.
     await upsertExperience(env.DB, { id: experienceId, company_id: accountId, title: null });
   }
 
