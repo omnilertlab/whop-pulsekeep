@@ -18,13 +18,17 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 
 [vars]
+WHOP_APP_ID = "app_lbEf4fpfahVJRL"
 WHOP_API_VERSION_DATE = "2026-12-04-3"
 WHOP_JWKS_URL = "https://api.whop.com/.well-known/jwks.json"
 WHOP_API_BASE = "https://api.whop.com/api/v1"
 
-# Secrets (set via `wrangler secret put`, NEVER committed):
-#   WHOP_APP_ID        — app_... id from the Whop Developer Dashboard (Phase 6)
+# Secrets (set via `wrangler secret put` / Cloudflare dashboard, NEVER committed):
 #   WHOP_API_KEY       — server-only Whop API key
 #   WHOP_WEBHOOK_SECRET — ws_... signing secret from the v1 webhook registration
 #   TELEGRAM_BOT_TOKEN — Telegram bot token for [WHOP] alerts (optional; no alerts sent without it)
 #   TELEGRAM_CHAT_ID   — [WHOP] alerts channel; defaults to -1005765585746, set only to override
+# NOTE: WHOP_APP_ID is a plain var, not a secret — it lives in [vars] above AND
+# in scripts/deploy_pulsekeep.py metadata.vars, because every deploy REPLACES
+# plain dashboard vars with the script's vars (a dashboard-set WHOP_APP_ID was
+# wiped by a deploy on 6 Dec 2026). Secrets survive deploys; plain vars do not.
